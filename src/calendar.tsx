@@ -65,35 +65,57 @@ const EntryPreview = memo<{
   // tap, one at a time (the list owns which card is open).
   expanded?: boolean;
   onToggleExpand?: (key: string) => void;
-  onCardTap?: (key: string) => void;
-}>(({ date, entry, onEdit, searchQuery = '', onSwipePrev, onSwipeNext, expanded = false, onToggleExpand, onCardTap }) => {
+}>(({ date, entry, onEdit, searchQuery = '', onSwipePrev, onSwipeNext, expanded = false, onToggleExpand }) => {
   const { dayViewPreviewLines, customColors, customLabels, fontScale } = useSettings();
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLParagraphElement>(null);
   const [needsTruncation, setNeedsTruncation] = useState(false);
   const [fullHeight, setFullHeight] = useState<number | null>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
+  const scrollRaf = useRef<number>();
 
   const key = entry?.date ?? '';
   const inList = onToggleExpand !== undefined;
   const isSearching = searchQuery.trim().length > 0;
-  const canExpand = inList && needsTruncation && !isSearching;
   const formattedDate = formatDisplayDate(date);
   const moods = customColors.moods;
   // Highlight exactly what the search matched: date text, mood label, diary.
   const terms = isSearching ? searchTerms(searchQuery) : [];
   const labelMatch = isSearching && entry && terms.some(t => fold(customLabels[entry.mood]).includes(t));
 
-  const scrollToTop = () => containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Glide the card to the top over the same 600ms as the expand/collapse
+  // height transition. The target position is re-measured every frame, so the
+  // height a collapsing card above gives back (or this card's own growth)
+  // is compensated as it happens instead of the landing spot being guessed
+  // once up front. Easing keeps both the start and the finish calm.
+  const scrollToTop = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    let ancestor = el.parentElement;
+    while (ancestor && !/(auto|scroll)/.test(getComputedStyle(ancestor).overflowY)) ancestor = ancestor.parentElement;
+    const box = ancestor;
+    if (!box) return;
+    cancelAnimationFrame(scrollRaf.current ?? 0);
+    const startTop = box.scrollTop;
+    const startTime = performance.now();
+    const DURATION = 600;
+    const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+    const step = (now: number) => {
+      const target = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      const progress = Math.min((now - startTime) / DURATION, 1);
+      box.scrollTop = startTop + (target - startTop) * easeInOut(progress);
+      if (progress < 1) scrollRaf.current = requestAnimationFrame(step);
+    };
+    scrollRaf.current = requestAnimationFrame(step);
+  };
 
-  useEffect(() => {
-    if (expanded) scrollToTop();
-  }, [expanded]);
-
+  // One tap does everything: the card glides to the top and, when it is
+  // truncated, expands in the same calm motion. The list only ever moves
+  // from this handler, so scrolling and expanding can never fight.
   const handleCardClick = () => {
     if (!inList) return;
-    onCardTap?.(key);
     scrollToTop();
+    toggleExpanded();
   };
 
   const toggleExpanded = () => {
@@ -120,6 +142,7 @@ const EntryPreview = memo<{
     onSwipe: direction => (direction === 'backward' ? onSwipePrev : onSwipeNext)?.(),
     onDragOffset: setSwipeOffset,
   });
+  useEffect(() => () => cancelAnimationFrame(scrollRaf.current ?? 0), []);
   const hasSwipe = !!(onSwipePrev || onSwipeNext);
   const finishSwipe = () => { swipe.end(); setSwipeOffset(0); };
 
@@ -168,7 +191,6 @@ const EntryPreview = memo<{
             '--preview-lines': dayViewPreviewLines,
             ...(fullHeight !== null && { '--full-height': `${fullHeight}px` }),
           } as CSSProperties}
-          onClick={canExpand ? e => { e.stopPropagation(); toggleExpanded(); } : undefined}
         >
           {diaryContent}
         </p>
@@ -219,7 +241,6 @@ export const DayView = memo<{
   );
 
   const toggleExpanded = useCallback((key: string) => setExpandedKey(k => (k === key ? null : key)), []);
-  const collapseOthers = useCallback((key: string) => setExpandedKey(k => (k === key ? k : null)), []);
 
   if (sortedEntries.length === 0) {
     return <div role="list" aria-label="Mood entries"><EmptyState searching={searchQuery.trim().length > 0} /></div>;
@@ -236,7 +257,6 @@ export const DayView = memo<{
           searchQuery={searchQuery}
           expanded={expandedKey === entry.date}
           onToggleExpand={toggleExpanded}
-          onCardTap={collapseOthers}
         />
       ))}
     </div>

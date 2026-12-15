@@ -37,7 +37,6 @@ function App() {
   const [zoomTrigger, setZoomTrigger] = useState<{ direction: 'in' | 'out'; origin: { x: number; y: number } } | null>(null);
   const editorCloseRef = useRef<(() => void) | null>(null);
   const [zoomOrigin, setZoomOrigin] = useState<{ x: number; y: number } | null>(null);
-  const [previewView, setPreviewView] = useState<CalendarView | null>(null);
   // Optimistic header-only date shown while a vertical month/year swipe is
   // still animating; the real date change happens at animation end.
   const [headerDateOverride, setHeaderDateOverride] = useState<Date | null>(null);
@@ -82,7 +81,6 @@ function App() {
   const validEntries = useMemo(() => entries.filter(hasContent), [entries]);
   const backgroundClass = settings.backgroundImage ? '' : 'bg-dynamic-gradient';
   const activeViewIndex = VIEW_ORDER.indexOf(activeView);
-  const highlightedView = previewView ?? activeView;
 
   const changeView = (view: CalendarView) => {
     setHeaderDateOverride(null);
@@ -176,7 +174,6 @@ function App() {
             currentDate={headerDateOverride ?? (activeView === 'year' ? yearDate : currentDate)}
             onDateChange={d => { setHeaderDateOverride(null); (activeView === 'year' ? setYearDate : setCurrentDate)(d); }}
             activeView={activeView}
-            highlightedView={highlightedView}
             onViewChange={changeView}
             onSettingsClick={() => setIsSettingsOpen(true)}
             searchQuery={searchQuery}
@@ -189,7 +186,6 @@ function App() {
               activeIndex={activeViewIndex}
               onIndexChange={i => setActiveView(VIEW_ORDER[i])}
               onCommitStart={i => changeView(VIEW_ORDER[i])}
-              onPreviewIndexChange={i => setPreviewView(i === null ? null : VIEW_ORDER[i])}
               onZoomIn={handleZoomIn}
               onZoomOut={handleZoomOut}
               zoomOrigin={zoomOrigin}
@@ -234,14 +230,3 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
-
-requestAnimationFrame(() => {
-  requestAnimationFrame(() => {
-    const splash = document.getElementById('initial-splash');
-    if (!splash) return;
-    splash.style.opacity = '0';
-    const removeSplash = () => splash.remove();
-    splash.addEventListener('transitionend', removeSplash, { once: true });
-    setTimeout(removeSplash, 600);
-  });
-});

@@ -97,7 +97,6 @@ function useSwipeTrack(
   const [isBouncing, setIsBouncing] = useState(false);
   const [containerSize, setContainerSize] = useState(0);
   const [internalIndex, setInternalIndex] = useState(activeIndex);
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 
   const onIndexChangeRef = useRef(onIndexChange);
   onIndexChangeRef.current = onIndexChange;
@@ -127,8 +126,22 @@ function useSwipeTrack(
     return () => window.removeEventListener('resize', remeasure);
   }, [remeasure]);
 
+  const animTargetRef = useRef<number | null>(null); // the index a running animation is moving to
+
+  // An external index change (e.g. a header tap mid-swipe) aborts the running
+  // animation so its completion timer can't commit a stale index over it.
+  // The change the animation itself triggered (commit-at-start echoes back the
+  // same target) is not external and must let the animation finish.
   useLayoutEffect(() => {
-    if (!isAnimating) setInternalIndex(activeIndex);
+    if (!isAnimating) {
+      setInternalIndex(activeIndex);
+    } else if (activeIndex !== animTargetRef.current) {
+      clearTimeout(timeoutRef.current);
+      animTargetRef.current = null;
+      setOffset(0);
+      setIsAnimating(false);
+      setInternalIndex(activeIndex);
+    }
   }, [activeIndex, isAnimating]);
 
   useEffect(() => () => {
@@ -138,26 +151,38 @@ function useSwipeTrack(
 
   const animateTo = (targetOffset: number, index: number) => {
     clearTimeout(timeoutRef.current);
+    animTargetRef.current = index;
     setIsAnimating(true);
     setOffset(targetOffset);
-    setPreviewIndex(index);
     // Fire at the start so header chrome updates in sync with the transition.
     onAnimateStartRef.current?.(index);
     timeoutRef.current = setTimeout(() => {
       onIndexChangeRef.current(index);
+      animTargetRef.current = null;
       setInternalIndex(index);
       setOffset(0);
       setIsAnimating(false);
-      setPreviewIndex(null);
     }, SWIPE_ANIMATION_MS);
   };
 
   // Aborts a pending swipe so its completion timer can't unlock input mid-zoom.
   const cancelAnimation = () => {
     clearTimeout(timeoutRef.current);
+    animTargetRef.current = null;
     setOffset(0);
     setIsAnimating(false);
-    setPreviewIndex(null);
+  };
+
+  // Zooms animate outside this engine but must share the animating flag and
+  // target, so a mid-zoom index change aborts the same way a swipe does.
+  const beginMove = (index: number) => {
+    clearTimeout(timeoutRef.current);
+    animTargetRef.current = index;
+    setIsAnimating(true);
+  };
+  const endMove = () => {
+    animTargetRef.current = null;
+    setIsAnimating(false);
   };
 
   const resetDrag = () => {
@@ -259,8 +284,8 @@ function useSwipeTrack(
   };
 
   return {
-    bind, offset, isAnimating, isBouncing, internalIndex, previewIndex, containerRef, containerSize,
-    gapPx: gapPx.current, remeasure, setAnimating: setIsAnimating, cancelAnimation,
+    bind, offset, isAnimating, isBouncing, internalIndex, containerRef, containerSize,
+    gapPx: gapPx.current, remeasure, setAnimating: setIsAnimating, cancelAnimation, beginMove, endMove,
   };
 }
 
@@ -278,7 +303,6 @@ interface CalendarCarouselProps {
   views: { key: string; content: React.ReactNode }[];
   activeIndex: number;
   onIndexChange: (index: number) => void;
-  onPreviewIndexChange?: (index: number | null) => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   zoomOrigin?: Point | null;
@@ -288,8 +312,8 @@ interface CalendarCarouselProps {
   onCommitStart?: (index: number) => void;
 }
 
-const PINCH_OUT_THRESHOLD = 0.92;
-const PINCH_IN_THRESHOLD = 1.08;
+const PINCH_OUT_THRESHOLD = 0.96;
+const PINCH_IN_THRESHOLD = 1.04;
 const PINCH_SCALE_MIN = 0.85;
 const PINCH_SCALE_MAX = 1.15;
 const PINCH_COOLDOWN_MS = 250;
@@ -299,7 +323,7 @@ const ZOOM_MS = 440;
 const touchDistance = (t: React.TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 
 export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
-  views, activeIndex, onIndexChange, onPreviewIndexChange, onZoomIn, onZoomOut, zoomOrigin, className = '',
+  views, activeIndex, onIndexChange, onZoomIn, onZoomOut, zoomOrigin, className = '',
   zoomTrigger, onZoomTriggerConsumed, onCommitStart,
 }) => {
   const swipe = useSwipeTrack('x', activeIndex, views.length, onIndexChange, el => el.offsetWidth, true, onCommitStart);
@@ -319,8 +343,8 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
 
   const onIndexChangeRef = useRef(onIndexChange);
   onIndexChangeRef.current = onIndexChange;
-  const onPreviewIndexChangeRef = useRef(onPreviewIndexChange);
-  onPreviewIndexChangeRef.current = onPreviewIndexChange;
+  const activeIndexRef = useRef(activeIndex);
+  activeIndexRef.current = activeIndex;
 
   useEffect(() => () => {
     clearTimeout(zoomTimeout.current);
@@ -328,10 +352,6 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
     cancelRaf(pinchRaf.current);
     cancelRaf(settleRaf.current);
   }, []);
-
-  useEffect(() => {
-    onPreviewIndexChangeRef.current?.(swipe.previewIndex);
-  }, [swipe.previewIndex]);
 
   const isZooming = zoom !== null;
   const zoomTargetOf = (direction: 'in' | 'out') => (direction === 'in' ? activeIndex - 1 : activeIndex + 1);
@@ -345,14 +365,16 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
 
   const startZoom = (direction: 'in' | 'out', origin: Point | null, onDone: () => void, startScale = 1) => {
     const target = zoomTargetOf(direction);
-    setZoom({ direction, source: activeIndex, target, origin, startScale });
-    swipe.setAnimating(true);
+    const source = activeIndex;
+    setZoom({ direction, source, target, origin, startScale });
+    swipe.beginMove(target);
     onCommitStart?.(target);
     clearTimeout(zoomTimeout.current);
     zoomTimeout.current = setTimeout(() => {
       setZoom(null);
-      swipe.setAnimating(false);
-      onDone();
+      swipe.endMove();
+      // A header tap during the zoom already changed the view; don't override it.
+      if (activeIndexRef.current === source) onDone();
     }, ZOOM_MS);
   };
 

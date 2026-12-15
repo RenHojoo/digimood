@@ -1,8 +1,8 @@
 import { createContext, useContext, useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { DEFAULT_SETTINGS, MOOD_COLORS } from './types';
 import { detectFonts } from './fonts';
-import type { MoodEntry, Settings } from './types';
-import { computeGradientStops, hexToRgba, computeShade } from './utils';
+import type { MoodColor, MoodEntry, Settings } from './types';
+import { computeGradientStops, hexToRgba, computeShade, isHexColor } from './utils';
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -20,7 +20,23 @@ const mergeDefaults = <T extends object>(defaults: T, stored: unknown): T => {
   return out as T;
 };
 
-export const parseSettings = (stored: unknown): Settings => mergeDefaults(DEFAULT_SETTINGS, stored);
+export const parseSettings = (stored: unknown): Settings => {
+  const settings = mergeDefaults(DEFAULT_SETTINGS, stored);
+  // A corrupt stored color must fall back to its default, never render black
+  // (invalid hex parses to #000000 downstream).
+  const clean = (c: string, fallback: string) => (isHexColor(c) ? c : fallback);
+  settings.customColors = {
+    ...settings.customColors,
+    base: clean(settings.customColors.base, DEFAULT_SETTINGS.customColors.base),
+    accent: clean(settings.customColors.accent, DEFAULT_SETTINGS.customColors.accent),
+    text: clean(settings.customColors.text, DEFAULT_SETTINGS.customColors.text),
+    moods: Object.fromEntries(
+      Object.entries(settings.customColors.moods).map(([k, v]) => [k, clean(v, DEFAULT_SETTINGS.customColors.moods[k as MoodColor])]),
+    ) as Settings['customColors']['moods'],
+  };
+  if (settings.backgroundColor !== undefined && !isHexColor(settings.backgroundColor)) settings.backgroundColor = undefined;
+  return settings;
+};
 
 export const parseEntries = (stored: unknown, onSkipped?: (count: number) => void): MoodEntry[] => {
   if (!Array.isArray(stored)) return [];

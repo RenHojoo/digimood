@@ -8,6 +8,10 @@ b,strong{font-weight:bolder}
 small{font-size:80%}
 button,input,textarea,select{font:inherit;color:inherit;background:none;padding:0}
 button{cursor:pointer}
+/* No grey/blue flash on tap, and no double-tap-zoom delay anywhere
+   (two-finger pinch-zoom still works; touch-action intersects ancestors). */
+*{-webkit-tap-highlight-color:transparent}
+body{touch-action:manipulation}
 svg{display:block;vertical-align:middle}
 
 :root {
@@ -87,13 +91,12 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .diary-header{padding:.5rem;border-radius:1rem 1rem 0 0;box-shadow:var(--shadow-lg);background-color:var(--c-base-adj)}
 .header-title{font-size:clamp(.7rem,4.5cqw,calc(1.125rem * var(--app-font-scale,1)));font-weight:600;text-align:center;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .view-mode-toggle{display:flex;border-radius:.5rem;padding:.25rem;background-color:var(--tint-subtle)}
-.view-mode-button{padding:.5rem;border-radius:.375rem;display:flex;align-items:center;justify-content:center;transition:background-color 150ms ease-out;-webkit-tap-highlight-color:transparent}
+.view-mode-button{padding:.5rem;border-radius:.375rem;display:flex;align-items:center;justify-content:center;transition:background-color 150ms ease-out}
 .view-mode-button svg{transition:color 100ms ease-out}
 .view-mode-button-active{background-color:var(--tint-active)}
 .view-mode-button-active svg{color:var(--c-accent)}
 .view-mode-button-inactive{background-color:transparent}
 .view-mode-button-inactive svg{color:var(--c-text)}
-.view-mode-button-inactive:hover{background-color:var(--tint-medium)}
 .mood-shape{position:relative;overflow:visible;flex-shrink:0;width:100%;height:100%}
 .mood-shape>svg{display:block}
 .entry-header{display:flex;align-items:center;justify-content:space-between;line-height:1;container-type:inline-size}
@@ -101,7 +104,7 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .entry-date{font-size:calc(.875rem * var(--app-font-scale,1));font-weight:600;line-height:1}
 .entry-mood-indicator{display:flex;align-items:center;flex-shrink:0}
 .entry-content{font-size:calc(.875rem * var(--app-font-scale,1));line-height:1.625;opacity:.9;white-space:pre-wrap;position:relative;margin-top:.25rem}
-.entry-content-truncated{--mask-fade:1;--preview-lines:6;max-height:calc(0.875rem * 1.625 * var(--preview-lines) * var(--app-font-scale,1));overflow:hidden;position:relative;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 2.5rem * var(--mask-fade)),transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 2.5rem * var(--mask-fade)),transparent 100%);transition:max-height 250ms ease-in-out,--mask-fade 250ms ease-in-out}
+.entry-content-truncated{--mask-fade:1;--preview-lines:6;max-height:calc(0.875rem * 1.625 * var(--preview-lines) * var(--app-font-scale,1));overflow:hidden;position:relative;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 2.5rem * var(--mask-fade)),transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 calc(100% - 2.5rem * var(--mask-fade)),transparent 100%);transition:max-height 600ms cubic-bezier(0.25,0.1,0.25,1),--mask-fade 600ms cubic-bezier(0.25,0.1,0.25,1)}
 .entry-content-truncated.entry-expanded{--mask-fade:0;max-height:var(--full-height,9999px);-webkit-mask-image:none;mask-image:none}
 .entry-content-truncated.needs-truncation{cursor:pointer}
 .entry-preview-centered{border-radius:1rem;cursor:pointer;transition:transform .2s,box-shadow .2s,background-color .2s;background-color:var(--c-base-adj);padding:.5rem .75rem;display:flex;flex-direction:column;justify-content:flex-start;box-shadow:var(--shadow-lg)}
@@ -120,9 +123,9 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .mini-month-container:hover{transform:scale(1.05);filter:brightness(1.1)}
 .mini-month-title{font-size:calc(.75rem * var(--app-font-scale,1));font-weight:500;margin-bottom:.5rem;padding:.25rem 0;text-align:center;opacity:.8}
 .mini-month-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:clamp(.0625rem,.4cqw,.1875rem);justify-items:center;align-items:center;flex:1;overflow:visible;contain:layout style}
-.mini-month-shape{width:clamp(.5rem,3.5cqw,1.5rem);height:clamp(.5rem,3.5cqw,1.5rem)}
+.mini-month-shape{width:100%;height:auto;aspect-ratio:1/1;transform:scale(.88)}
 .calendar-day-base>.mood-shape{position:absolute;inset:0;width:100%;height:100%}
-.mood-selector-shape{transition:transform .2s,filter .2s;position:relative;overflow:visible;padding:0;border-radius:9999px;touch-action:manipulation;-webkit-tap-highlight-color:rgba(0,0,0,0.08)}
+.mood-selector-shape{transition:transform .2s,filter .2s;position:relative;overflow:visible;padding:0;border-radius:9999px}
 .mood-selector-shape:hover{transform:scale(1.05);filter:brightness(1.1)}
 .mood-selector-shape:active{transform:scale(.95)}
 .mood-selector-shape-selected{width:clamp(2.25rem,13cqw,4rem);height:clamp(2.25rem,13cqw,4rem);transform:scale(1.15);z-index:10}
@@ -159,8 +162,9 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .data-btn-container{container-type:inline-size}
 .data-btn{font-size:clamp(.65rem,4.5cqw,calc(.875rem * var(--app-font-scale,1)));padding:clamp(.5rem,3cqw,.75rem) clamp(.625rem,4cqw,1.25rem)}
 .data-btn svg{width:clamp(.8rem,2.5cqw,1rem);height:clamp(.8rem,2.5cqw,1rem);flex-shrink:0}
-.settings-reset-button{display:flex;align-items:center;gap:.25rem;font-size:calc(.75rem * var(--app-font-scale,1));transition:filter .2s;opacity:.7;flex-shrink:0}
+.settings-reset-button{display:flex;align-items:center;gap:.25rem;font-size:calc(.75rem * var(--app-font-scale,1));transition:filter .2s;opacity:.7;flex-shrink:0;color:inherit;text-decoration:none}
 .settings-reset-button:hover{filter:brightness(1.1);opacity:.7}
+a.settings-reset-button{text-decoration:underline}
 .settings-donate-link{display:inline-flex;align-items:center;gap:.35rem;margin-left:.375rem;font-size:calc(.8rem * var(--app-font-scale,1));font-weight:600;text-decoration:none;opacity:.85;transition:opacity .2s,filter .2s}
 .settings-donate-link:hover{opacity:1;filter:brightness(1.15)}
 .settings-section{padding-block:.75rem;margin:0;border-top:1px solid var(--tint-border)}

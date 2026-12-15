@@ -4,9 +4,6 @@ const config: CapacitorConfig = {
   appId: 'com.digimood.app',
   appName: 'DigiMood',
   webDir: 'dist',
-  android: {
-    backgroundColor: '#1e1e1e',
-  },
 };
 
 export default config;

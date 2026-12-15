@@ -118,11 +118,10 @@ const DateNavigation = ({ currentDate, onDateChange, activeView }: {
   );
 };
 
-export const Header = ({ currentDate, onDateChange, activeView, highlightedView, onViewChange, onSettingsClick, searchQuery, onSearchChange, isSettingsOpen }: {
+export const Header = ({ currentDate, onDateChange, activeView, onViewChange, onSettingsClick, searchQuery, onSearchChange, isSettingsOpen }: {
   currentDate: Date;
   onDateChange: (date: Date) => void;
   activeView: CalendarView;
-  highlightedView: CalendarView;
   onViewChange: (view: CalendarView) => void;
   onSettingsClick: () => void;
   searchQuery: string;
@@ -153,7 +152,7 @@ export const Header = ({ currentDate, onDateChange, activeView, highlightedView,
                 <button
                   key={view}
                   onClick={e => { e.currentTarget.blur(); onViewChange(view); }}
-                  className={`view-mode-button ${highlightedView === view ? 'view-mode-button-active' : 'view-mode-button-inactive'}`}
+                  className={`view-mode-button ${activeView === view ? 'view-mode-button-active' : 'view-mode-button-inactive'}`}
                   title={title}
                 >
                   <Icon size={16} className="sm:w-5 sm:h-5 md:w-6 md:h-6" />

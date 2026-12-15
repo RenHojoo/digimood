@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 // Inline SVG icons (Lucide shapes).
 
@@ -267,3 +267,95 @@ export const ConfirmModal: React.FC<{
     </div>
   </Modal>
 );
+
+// Day-view list scroller with a touch-draggable overlay scrollbar. The thumb
+// is re-measured from the DOM on every drag move so stale geometry never
+// derails the mapping between finger position and scroll offset.
+export const ScrollArea: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dragPointerRef = useRef<number | null>(null);
+  const [bar, setBar] = useState<{ size: number; offset: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const measure = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const H = el.clientHeight;
+    const S = el.scrollHeight;
+    if (S <= H + 1) { setBar(null); return; }
+    const size = Math.max(40, (H / S) * H);
+    const offset = el.scrollTop > 0 ? (el.scrollTop / (S - H)) * (H - size) : 0;
+    setBar({ size, offset });
+  }, []);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [measure]);
+
+  const followPointer = (clientY: number) => {
+    const el = scrollerRef.current;
+    const track = trackRef.current;
+    if (!el || !track) return;
+    const H = el.clientHeight;
+    const S = el.scrollHeight;
+    const rect = track.getBoundingClientRect();
+    const thumbH = Math.max(40, (H / S) * H);
+    const t = Math.min(Math.max(clientY - rect.top - thumbH / 2, 0), H - thumbH);
+    if (S - H > 0) el.scrollTop = (t / (H - thumbH)) * (S - H);
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragPointerRef.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+    followPointer(e.clientY);
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragPointerRef.current !== e.pointerId) return;
+    e.preventDefault();
+    followPointer(e.clientY);
+  };
+
+  const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragPointerRef.current !== e.pointerId) return;
+    dragPointerRef.current = null;
+    setDragging(false);
+  };
+
+  const stopTouch = (e: React.TouchEvent) => e.stopPropagation();
+
+  return (
+    <div className={`scroll-area ${className}`}>
+      <div ref={scrollerRef} className="scroll-area-scroller" onScroll={measure}>{children}</div>
+      {bar && (
+        <div
+          ref={trackRef}
+          className={`scrollbar-track${dragging ? ' scrollbar-track-dragging' : ''}`}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onTouchStart={stopTouch}
+          onTouchMove={stopTouch}
+          onTouchEnd={stopTouch}
+        >
+          <div className="scrollbar-thumb" style={{ height: bar.size, transform: `translateY(${bar.offset}px)` }} />
+        </div>
+      )}
+    </div>
+  );
+};

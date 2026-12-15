@@ -1,4 +1,4 @@
-const CACHE = "digimood-v11";
+const CACHE = "digimood-v12";
 const SHELL = ["./", "./icon.png", "./manifest.json"];
 
 // Precache the shell plus the hashed JS/CSS that index.html references, so the

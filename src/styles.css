@@ -350,7 +350,12 @@ input[type='month']:focus,input[type='number']:focus{outline:none!important;box-
 .carousel-track-animating{transition:transform 300ms ease-out;will-change:transform}
 .carousel-track-bouncing{transition:transform 250ms ease-out;will-change:transform}
 .carousel-panel{flex:0 0 100%;width:100%;height:100%;overflow-y:hidden;-webkit-overflow-scrolling:touch;transform-origin:center center;contain:layout style;position:relative}
-.carousel-panel-scrollable{overflow-y:auto;touch-action:pan-y;padding-bottom:calc(var(--sab) + var(--app-gap))}
+.scroll-area{position:relative;height:100%}
+.scroll-area-scroller{height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;padding-right:var(--app-gap);padding-bottom:calc(var(--sab) + var(--app-gap));scrollbar-width:none}
+.scroll-area-scroller::-webkit-scrollbar{display:none}
+.scrollbar-track{position:absolute;top:0;bottom:0;right:calc(var(--app-gap)/2);transform:translateX(50%);width:24px;z-index:20;touch-action:none;cursor:pointer}
+.scrollbar-thumb{position:absolute;top:0;left:calc(50% - 3px);width:6px;border-radius:9999px;background-color:var(--c-text);opacity:.25;pointer-events:none;transition:opacity .2s}
+.scrollbar-track:hover .scrollbar-thumb,.scrollbar-track-dragging .scrollbar-thumb{opacity:.5}
 .carousel-panel.pinch-active{transition:none}
 .carousel-panel.zoom-in-incoming,.carousel-panel.zoom-out-incoming{position:absolute;inset:0;will-change:transform,opacity}
 .carousel-panel.zoom-in-outgoing,.carousel-panel.zoom-out-outgoing{will-change:transform,opacity}

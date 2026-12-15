@@ -17,21 +17,30 @@ const CANDIDATES = [
 
 let cache: FontOption[] | null = null;
 
-const measure = (ctx: CanvasRenderingContext2D, font: string): number => {
-  ctx.font = `72px ${font}`;
-  return ctx.measureText('MmWwLlIi0Oo@').width;
-};
+const PROBE_TEXTS = ['MmWwLlIi0Oo@', 'Sphinx of black quartz, judge my vow 0123456789', 'iiiiii1lLL11', 'MMMMMmwWWM@0Oo'];
+
+const measureAll = (ctx: CanvasRenderingContext2D, font: string): number[] =>
+  PROBE_TEXTS.map(text => {
+    ctx.font = `72px ${font}`;
+    return ctx.measureText(text).width;
+  });
+
+const sameWidths = (a: number[], b: number[]) => a.every((w, i) => w === b[i]);
 
 export const detectFonts = (): FontOption[] => {
   if (cache) return cache;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return [SYSTEM];
-  const sans = measure(ctx, 'sans-serif');
-  const serif = measure(ctx, 'serif');
-  const available = CANDIDATES.filter(name => {
-    const q = `"${name}"`;
-    return measure(ctx, `${q}, sans-serif`) !== sans || measure(ctx, `${q}, serif`) !== serif;
-  });
-  cache = [SYSTEM, ...available.map(name => ({ name, css: `"${name}", system-ui, sans-serif` }))];
+  // A missing family name is silently substituted by the OS, so a candidate is
+  // only kept when drawing it ahead of every already-kept font actually changes
+  // the measurements — otherwise it renders identically and would just be a
+  // duplicate entry.
+  const kept: { option: FontOption; widths: number[] }[] = [{ option: SYSTEM, widths: measureAll(ctx, SYSTEM.css) }];
+  for (const name of CANDIDATES) {
+    const option: FontOption = { name, css: `"${name}", system-ui, sans-serif` };
+    const duplicate = kept.some(k => sameWidths(measureAll(ctx, `"${name}", ${k.option.css}`), k.widths));
+    if (!duplicate) kept.push({ option, widths: measureAll(ctx, option.css) });
+  }
+  cache = kept.map(k => k.option);
   return cache;
 };

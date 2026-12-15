@@ -9,6 +9,7 @@ import { VIEW_ORDER, type CalendarView, type MoodEntry, type Settings } from './
 import { formatDate, parseDate } from './utils';
 import { hasContent } from './data';
 import { CalendarCarousel } from './swipe';
+import { ScrollArea } from './ui';
 import { MonthView, YearView, DayView } from './calendar';
 import { usePersistentStorage, useApplyTheme, useStatusMessage, parseSettings, parseEntries, SettingsContext } from './hooks';
 import './styles.css';
@@ -149,9 +150,9 @@ function App() {
 
   const carouselViews = useMemo(() => [
     { key: 'day', content: (
-      <div className="carousel-panel-scrollable h-full">
+      <ScrollArea className="h-full">
           <DayView entries={validEntries} onEntryClick={entry => setSelectedDate(parseDate(entry.date))} searchQuery={searchQuery} />
-      </div>
+      </ScrollArea>
     )},
     { key: 'month', content: (
       <div className="h-full">

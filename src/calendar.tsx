@@ -336,11 +336,19 @@ export const MonthView = memo<{
 
   const selectedDateKey = selectedDate ? formatDate(selectedDate) : null;
 
+  // One Date object per panel, rebuilt only when the month changes. The grids
+  // are memoized, so re-rendering the track per drag frame must not hand them
+  // fresh Date props or all three repaint every frame.
+  const panelDates = useMemo(
+    () => PANEL_KEYS.map((_, i) => navigateDate(currentDate, i - 1, 'month')),
+    [currentDate],
+  );
+
   const monthItems = PANEL_KEYS.map((key, i) => ({
     key,
     render: () => (
       <MonthGrid
-        monthDate={navigateDate(currentDate, i - 1, 'month')}
+        monthDate={panelDates[i]}
         entriesMap={entriesMap}
         selectedDateKey={selectedDateKey}
         onDayClick={handleDayClick}
@@ -406,19 +414,18 @@ export const YearView = memo<{
   const displayYear = currentDate.getFullYear();
   const entriesMap = useMemo(() => indexEntriesByDate(entries), [entries]);
 
-  const handleMonthClick = (monthDate: Date, element: HTMLElement) => {
+  const handleMonthClick = useCallback((monthDate: Date, element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
     onMonthZoomIn({
       x: ((rect.left + rect.width / 2) / window.innerWidth) * 100,
       y: ((rect.top + rect.height / 2) / window.innerHeight) * 100,
     }, monthDate);
-  };
+  }, [onMonthZoomIn]);
 
   const yearItems = PANEL_KEYS.map((key, i) => ({
     key,
     render: () => <YearGrid year={displayYear + i - 1} entriesMap={entriesMap} onMonthClick={handleMonthClick} />,
   }));
-
   return (
     <VerticalSwipeTrack
       items={yearItems}

@@ -128,14 +128,21 @@ function useSwipeTrack(
 
   const animTargetRef = useRef<number | null>(null); // the index a running animation is moving to
 
+  const prevActiveIndexRef = useRef(activeIndex);
+
   // An external index change (e.g. a header tap mid-swipe) aborts the running
   // animation so its completion timer can't commit a stale index over it.
   // The change the animation itself triggered (commit-at-start echoes back the
-  // same target) is not external and must let the animation finish.
+  // same target) is not external and must let the animation finish. Only an
+  // actual activeIndex change counts as external: the vertical pager keeps a
+  // constant index, so the isAnimating flip at animation start must not be
+  // read as one, or every swipe there would be aborted before it ran.
   useLayoutEffect(() => {
+    const external = prevActiveIndexRef.current !== activeIndex;
+    prevActiveIndexRef.current = activeIndex;
     if (!isAnimating) {
       setInternalIndex(activeIndex);
-    } else if (activeIndex !== animTargetRef.current) {
+    } else if (external && activeIndex !== animTargetRef.current) {
       clearTimeout(timeoutRef.current);
       animTargetRef.current = null;
       setOffset(0);
@@ -163,6 +170,22 @@ function useSwipeTrack(
       setOffset(0);
       setIsAnimating(false);
     }, SWIPE_ANIMATION_MS);
+  };
+
+  // A touch during a running animation finishes it on the spot: taps and drags
+  // right after a swipe must land on the view the swipe was settling on
+  // instead of being swallowed by the animation window.
+  const interruptAnimation = () => {
+    if (!isAnimating) return;
+    clearTimeout(timeoutRef.current);
+    const target = animTargetRef.current;
+    animTargetRef.current = null;
+    setOffset(0);
+    setIsAnimating(false);
+    if (target !== null) {
+      onIndexChangeRef.current(target);
+      setInternalIndex(target);
+    }
   };
 
   // Aborts a pending swipe so its completion timer can't unlock input mid-zoom.
@@ -237,7 +260,7 @@ function useSwipeTrack(
   const onTouchStart = (e: React.TouchEvent) => {
     const s = g.current;
     if (e.touches.length >= 2) s.multiTouch = true;
-    if (isAnimating) return;
+    if (isAnimating) interruptAnimation();
     if (pinchEnabled && e.touches.length >= 2) {
       resetDrag();
       s.pinching = true;
@@ -277,7 +300,7 @@ function useSwipeTrack(
     onTouchMove,
     onTouchEnd,
     onTouchCancel,
-    onMouseDown: (e: React.MouseEvent) => { if (!isAnimating) begin(e); },
+    onMouseDown: (e: React.MouseEvent) => { interruptAnimation(); begin(e); },
     onMouseMove: (e: React.MouseEvent) => move(e),
     onMouseUp: release,
     onMouseLeave: release,

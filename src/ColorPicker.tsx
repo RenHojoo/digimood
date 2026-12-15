@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useEffect } from 'react';
+import React, { useCallback, useRef, useEffect, useReducer } from 'react';
 import { isHexColor, parseHexToRgb, rgbToHex } from './utils';
 
 function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
@@ -51,6 +51,7 @@ export const ColorPicker: React.FC<{
   onChangeRef.current = onChange;
   const rafRef = useRef<ReturnType<typeof requestAnimationFrame>>();
   const pendingHexRef = useRef<string | null>(null);
+  const [, rerender] = useReducer(tick => tick + 1, 0);
 
   if (color !== lastColorRef.current) {
     hsvRef.current = parseHexToHsv(color);
@@ -82,6 +83,7 @@ export const ColorPicker: React.FC<{
     const newS = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const newV = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
     hsvRef.current = [hsvRef.current[0], newS, newV];
+    rerender();
     const hex = hsvToHex(hsvRef.current[0], newS, newV);
     scheduleChange(hex);
   }, [scheduleChange]);
@@ -92,6 +94,7 @@ export const ColorPicker: React.FC<{
     const rect = el.getBoundingClientRect();
     const newH = Math.max(0, Math.min(360, ((clientY - rect.top) / rect.height) * 360));
     hsvRef.current = [newH, hsvRef.current[1], hsvRef.current[2]];
+    rerender();
     const hex = hsvToHex(newH, hsvRef.current[1], hsvRef.current[2]);
     scheduleChange(hex);
   }, [scheduleChange]);

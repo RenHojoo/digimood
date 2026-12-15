@@ -1,5 +1,5 @@
-import { useRef, useCallback, useEffect } from 'react';
-import { rgbToHex, parseHexToRgb } from './utils';
+import React, { useCallback, useRef, useEffect } from 'react';
+import { isHexColor, parseHexToRgb, rgbToHex } from './utils';
 
 function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
   const c = v * s;
@@ -20,8 +20,7 @@ function hsvToHex(h: number, s: number, v: number): string {
 }
 
 function parseHexToHsv(hex: string): [number, number, number] {
-  const h = (hex || '').replace('#', '');
-  if (!/^[0-9a-fA-F]{6}$/.test(h) && !/^[0-9a-fA-F]{3}$/.test(h)) return [0, 0, 1];
+  if (!isHexColor(hex)) return [0, 0, 1];
   const [r0, g0, b0] = parseHexToRgb(hex);
   const r = r0 / 255;
   const g = g0 / 255;
@@ -45,8 +44,7 @@ export const ColorPicker: React.FC<{
 }> = ({ color, onChange }) => {
   const squareRef = useRef<HTMLDivElement>(null);
   const sliderRef = useRef<HTMLDivElement>(null);
-  const draggingSquare = useRef(false);
-  const draggingSlider = useRef(false);
+  const dragging = useRef<'square' | 'slider' | null>(null);
   const hsvRef = useRef<[number, number, number]>(parseHexToHsv(color));
   const lastColorRef = useRef<string>(color);
   const onChangeRef = useRef(onChange);
@@ -100,25 +98,16 @@ export const ColorPicker: React.FC<{
 
   useEffect(() => {
     const handleMove = (e: PointerEvent) => {
-      if (draggingSquare.current) updateFromSquare(e.clientX, e.clientY);
-      else if (draggingSlider.current) updateFromSlider(e.clientY);
+      if (dragging.current === 'square') updateFromSquare(e.clientX, e.clientY);
+      else if (dragging.current === 'slider') updateFromSlider(e.clientY);
     };
     const handleUp = () => {
-      const wasDragging = draggingSquare.current || draggingSlider.current;
-      draggingSquare.current = false;
-      draggingSlider.current = false;
-      if (wasDragging) {
-        // Flush any pending change immediately on release
-        if (rafRef.current !== undefined) {
-          cancelAnimationFrame(rafRef.current);
-          rafRef.current = undefined;
-        }
-        if (pendingHexRef.current !== null) {
-          const hex = pendingHexRef.current;
-          pendingHexRef.current = null;
-          lastColorRef.current = hex;
-          onChangeRef.current(hex);
-        }
+      const wasDragging = dragging.current !== null;
+      dragging.current = null;
+      if (wasDragging && rafRef.current !== undefined) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = undefined;
+        flushChange();
       }
     };
     window.addEventListener('pointermove', handleMove);
@@ -128,7 +117,7 @@ export const ColorPicker: React.FC<{
       window.removeEventListener('pointerup', handleUp);
       if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
     };
-  }, [updateFromSquare, updateFromSlider]);
+  }, [updateFromSquare, updateFromSlider, flushChange]);
 
   const fullColor = hsvToHex(h, 1, 1);
 
@@ -143,7 +132,7 @@ export const ColorPicker: React.FC<{
         }}
         onPointerDown={(e) => {
           e.preventDefault();
-          draggingSquare.current = true;
+          dragging.current = 'square';
           updateFromSquare(e.clientX, e.clientY);
         }}
       >
@@ -157,7 +146,7 @@ export const ColorPicker: React.FC<{
         className="color-hue-slider"
         onPointerDown={(e) => {
           e.preventDefault();
-          draggingSlider.current = true;
+          dragging.current = 'slider';
           updateFromSlider(e.clientY);
         }}
       >

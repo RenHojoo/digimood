@@ -5,10 +5,7 @@ const config: CapacitorConfig = {
   appName: 'DigiMood',
   webDir: 'dist',
   android: {
-    allowMixedContent: true,
     backgroundColor: '#1e1e1e',
-    statusBarStyle: 'TRANSPARENT',
-    navigationColor: '#1e1e1e',
   },
 };
 

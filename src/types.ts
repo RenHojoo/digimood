@@ -1,23 +1,20 @@
 export interface MoodEntry {
   date: string; // YYYY-MM-DD
   mood: MoodColor;
-  diary: string;
+  diary: string; // sanitized HTML, see rich-text.ts
 }
 
-export type MoodColor = 'grey' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple';
+export const MOOD_COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'] as const;
+export type MoodColor = (typeof MOOD_COLORS)[number];
+
+export const MOOD_SHAPES = ['orb', 'petal', 'strawberry'] as const;
+export type MoodShapeName = (typeof MOOD_SHAPES)[number];
+
 export type CalendarView = 'month' | 'year' | 'day';
-export type MoodShape = 'orb' | 'petal' | 'strawberry';
-export type FontFamily = 'system' | 'serif' | 'rounded' | 'mono';
+export const VIEW_ORDER: readonly CalendarView[] = ['day', 'month', 'year'];
 
-export const FONT_OPTIONS: { value: FontFamily; label: string; css: string }[] = [
-  { value: 'system', label: 'System', css: 'system-ui, -apple-system, sans-serif' },
-  { value: 'rounded', label: 'Rounded', css: '"SF Pro Rounded", "Nunito", "Quicksand", system-ui, sans-serif' },
-  { value: 'serif', label: 'Serif', css: 'Georgia, "Times New Roman", serif' },
-  { value: 'mono', label: 'Mono', css: '"SF Mono", "Fira Code", "Cascadia Code", Menlo, monospace' },
-];
-
-export const fontCss = (f: FontFamily): string =>
-  FONT_OPTIONS.find(o => o.value === f)?.css ?? FONT_OPTIONS[0].css;
+// The font-size setting is stored as a scale relative to the 14px base.
+export const FONT_PX = { base: 14, min: 12, max: 20 } as const;
 
 export interface Settings {
   customColors: {
@@ -32,16 +29,12 @@ export interface Settings {
   isLightMode: boolean;
   moonPhaseBrightness: number;
   savedMoonPhaseBrightness: number;
-  moodShape: MoodShape;
-  fontFamily: FontFamily;
+  moodShape: MoodShapeName;
+  fontFamily: string;
   fontScale: number;
   baseOpacity: number;
   dayViewPreviewLines: number;
 }
-
-export const MOOD_COLORS: readonly MoodColor[] = ['grey', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-
-export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export const DEFAULT_SETTINGS: Settings = {
   customColors: {
@@ -65,23 +58,15 @@ export const DEFAULT_SETTINGS: Settings = {
   moonPhaseBrightness: 0,
   savedMoonPhaseBrightness: 0.15,
   moodShape: 'orb',
-  fontFamily: 'system',
-  fontScale: 15 / 14,
+  fontFamily: 'System',
+  fontScale: 15 / FONT_PX.base,
   baseOpacity: 1,
   dayViewPreviewLines: 6,
 };
 
-const THEME_COLOR_KEYS = ['base', 'accent', 'text', 'background'] as const;
-type ThemeColorKey = (typeof THEME_COLOR_KEYS)[number];
+// What the settings color editor can be opened on.
+type PaletteKey = 'base' | 'accent' | 'text' | 'background';
+export type ColorKey = PaletteKey | MoodColor;
 
-export const isMoodColorKey = (key: string): key is MoodColor =>
-  !THEME_COLOR_KEYS.includes(key as ThemeColorKey);
-
-export const VIEW_ORDER: Array<CalendarView> = ['day', 'month', 'year'];
-
-export const IMPORT_ENTRY_PATTERN = /^([⚪🔴🟠🟡🟢🔵🟣])\s+[A-Z]+\s+\d+\s+\d{4},\s+[A-Z]+$/iu;
-
-export const MONTH_NAMES = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-] as const;
+export const isMoodKey = (key: ColorKey): key is MoodColor =>
+  (MOOD_COLORS as readonly string[]).includes(key);

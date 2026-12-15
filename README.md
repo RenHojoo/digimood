@@ -1,51 +1,94 @@
 # DigiMood
 
-A mood-tracking and journaling app that runs as a web app, installable PWA, and standalone Android APK — fully offline, no server or hosting required.
+A private mood-tracking and journaling app. Pick a mood color for each day, write diary text, and browse everything through a calendar you can zoom from years into months into days. Works as a web app, installable PWA, and Android app. All data stays local on your device.
+
+## Features
+
+- **Day / month / year calendar views** — swipe between views, pinch or click to zoom in and out.
+- **Mood entries** — choose a mood color (with a custom label) and write diary text with bold, italic, underline, and text colors.
+- **Theming** — custom base / accent / text colors, background image, mood shapes, light/dark mode, and a moon-phase overlay.
+- **Backup and restore** — export to JSON, share it, and import it back (legacy `.txt` backups also supported).
+- **Offline-first** — entries and settings never leave the device; a service worker makes the web app work with no connection.
+
+## Install
+
+**Android:** download `digimood.apk` from the GitHub repository's _Releases_ page and open it (allow "install from unknown sources" if asked).
+
+**Web:** open <https://renhojoo.github.io/digimood/> and use your browser's "Add to Home Screen" / "Install" prompt.
 
 ## Project Structure
 
+One codebase builds all three release targets: the PWA, the sideloaded APK, and the Play Store AAB. There is no separate source per target — `src/` is the app, and each target only packages it differently:
+
+| Folder | Purpose | Used by |
+| --- | --- | --- |
+| `src/` | All app code (React + TypeScript) | All three targets |
+| `public/` | Static web assets copied into every build | PWA (served as-is), APK + AAB (via `cap sync`) |
+| `android/` | Capacitor/Gradle Android wrapper | APK + AAB only |
+| `.github/workflows/` | CI: one deploy workflow for the PWA, one release workflow each for the APK and the Play Store AAB | GitHub Actions |
+
 ```
-.
-├── .github/workflows/   CI pipeline (APK build on tag push)
-├── android/             Capacitor Android wrapper (generated)
-├── public/              PWA static assets (icon, manifest, service worker)
-├── src/                 Web app source (React + TypeScript + Vite)
-├── capacitor.config.ts  Capacitor configuration
-├── index.html           App entry point
-├── vite.config.ts       Vite build configuration
-├── tailwind.config.js   Tailwind CSS configuration
-├── postcss.config.js    PostCSS configuration
-├── tsconfig.json        TypeScript configuration
-└── package.json         Dependencies and scripts
+src/                  The app itself — shared by every target
+├── app.tsx           Root component: app state, view switching, zoom origin
+├── types.ts          Settings, mood, and view types plus defaults
+├── hooks.ts          localStorage-backed state, theming, settings context
+├── utils.ts          Date and color helpers
+├── calendar.tsx      Day / month / year view rendering
+├── swipe.tsx         Swipe gesture engine, view carousel, vertical track
+├── EntryEditor.tsx   Editor for a single day's mood and diary (rich-text logic included)
+├── rich-text.tsx     Diary HTML sanitizing / normalizing, legacy color tags, search excerpts
+├── data.ts           Entry search / merge helpers, image compression, JSON + .txt backup import/export
+├── MoodComponents.tsx  Mood shapes (orb / petal / strawberry) and moon phase
+├── SettingsDialog.tsx  Settings dialog composing the sections below
+├── ThemeSettings.tsx   Theme palette, mood shape, moon phase, preview lines
+├── ColorPicker.tsx     HSV color square and hue slider
+├── DataManagement.tsx  Export / share / import / delete data
+├── Header.tsx        Top bar: date navigation, view switcher, search
+├── ui.tsx            Shared Button / IconButton / Modal / ConfirmModal primitives and inline SVG icons
+└── styles.css        Global styles and theme variables
+
+public/               PWA installability + offline (manifest, service worker, icon, privacy policy)
+android/              Android wrapper required by Capacitor/Gradle as-is
+└── app/
+    ├── build.gradle              Gradle config: versioning from tag, signing, APK name
+    ├── digimood.keystore         Stable signing key — replacing it breaks update installs
+    └── src/main/
+        ├── AndroidManifest.xml   No permissions declared
+        ├── java/                 MainActivity plus the file-export plugin
+        └── res/                  Splash, launcher icons, strings, FileProvider paths
+
+.github/workflows/
+├── deploy.yml      PWA: push to main → vite build → GitHub Pages
+├── build-apk.yml   Tag push → signed APK (assembleRelease) for sideloading
+└── build-aab.yml   Tag push → signed AAB (bundleRelease) for the Play Store
 ```
 
-## Android APK Installation
+## Releasing
 
-1. Go to the _Releases_ page on the GitHub repository.
-2. Download the `digimood.apk` file from the latest release.
-3. Open the file, allowing "install from unknown sources" in settings.
+The APK and PWA are built automatically by GitHub _Actions_: tagging a release (for example `git tag v1.0.0 && git push origin v1.0.0`) triggers the workflows in `.github/workflows/`, which compile the APK and AAB from the same Android project, attach them to a new GitHub Release, and re-deploy the GitHub Pages site. The workflows can also be run manually from _Actions_ → _"Build Android release"_ / _"Deploy to GitHub Pages"_ → _"Run Workflow"_.
 
-## APK Build
+The APK (sideload) and AAB (Play Store) are built by separate workflows from the same Android project — same code, same keystore — so they can be run and retried independently.
 
-The APK is built automatically by GitHub _Actions_; no need to install Android tools locally.
+The tag also sets the Android version: `v1.2.3` becomes version name `1.2.3` and version code `10203`. Always tag the next version when releasing. Android only installs an APK as an update if its version code is at least as high as the installed one.
 
-### Triggering a Release Build
+The APK is signed with the stable keystore committed at `android/app/digimood.keystore` (store password `digimood`). Every release uses the same key, which is what lets a new APK install over a previously installed one without uninstalling first. To sign with a different keystore, pass `RELEASE_STORE_FILE` / `RELEASE_STORE_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD` as Gradle properties.
 
-Tagging a release triggers the build workflow, which compiles the APK in the cloud and attaches it to a new GitHub Release:
+## Building From Source
+
+Requires Node.js (with npm). The web build uses [Vite](https://vitejs.dev); the Android wrapper uses [Capacitor](https://capacitorjs.com).
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+npm install        # install dependencies
+npm run dev        # dev server
+npm run build      # production build into dist/
+npm run typecheck  # type-check without emitting
+npm run sync       # build and copy the web app into the Android project
+npm run android    # sync, then open Android Studio
 ```
 
-You can also trigger a build manually from the _Actions_ tab → _"Build Android APK"_ → _"Run Workflow"_.
+## Data & Privacy
 
-### Local Build (Optional)
-
-If you have Android Studio installed:
-
-```bash
-npm run android
-```
-
-This builds the web app, syncs it into the Android project, and opens it in Android Studio, where you can build the APK via _Build_ → _Build Bundle(s)_ / _APK(s)_ → _Build APK(s)_.
+- Entries and settings are saved in the browser's localStorage on this device only. There is no account, no server, and no analytics.
+- Use _Settings → Data Management_ to export a JSON backup (or share it to another device) and to import backups later. Importing replaces entries with the same date.
+- Deleting all data in Settings permanently erases it from the device — export a backup first.
+- Privacy Policy: <https://renhojoo.github.io/digimood/privacy.html>

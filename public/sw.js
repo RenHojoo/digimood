@@ -1,60 +1,47 @@
-const CACHE_NAME = "digimood-cache-v2";
-const SHELL_ASSETS = [
-  "./",
-  "./index.html",
-  "./icon.png",
-  "./manifest.json"
-];
+const CACHE = "digimood-v10";
+const SHELL = ["./", "./icon.png", "./manifest.json"];
 
+// Precache the shell plus the hashed JS/CSS that index.html references, so the
+// app also works offline right after its first visit.
 self.addEventListener("install", event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL_ASSETS).catch(() => {}))
-  );
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    const html = await (await fetch("./", { cache: "reload" })).text();
+    const assets = [...html.matchAll(/(?:src|href)="(\.?\/?assets\/[^"]+)"/g)].map(m => m[1].replace(/^\//, "./"));
+    await cache.addAll([...SHELL, ...assets]);
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", event => {
-  event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(
-        keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
-      )
-    )
-  );
-  self.clients.claim();
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) if (key !== CACHE) await caches.delete(key);
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", event => {
-  const url = new URL(event.request.url);
+  const { request } = event;
+  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
 
-  if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
-
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async cache => {
-      const cached = await cache.match(event.request);
-      if (cached) return cached;
-
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    if (request.mode === "navigate") {
+      // Network-first so an updated shell reaches installed clients immediately.
+      // Only the app root is cached — other pages (privacy.html) must never
+      // overwrite the saved shell, or offline starts would show them instead.
       try {
-        const response = await fetch(event.request);
-        if (
-          response.ok &&
-          (url.pathname.includes("/assets/") ||
-            url.pathname.endsWith(".js") ||
-            url.pathname.endsWith(".css") ||
-            url.pathname.endsWith(".png") ||
-            url.pathname.endsWith(".jpg") ||
-            url.pathname.endsWith(".svg") ||
-            url.pathname.endsWith(".woff2") ||
-            url.pathname.endsWith(".json") ||
-            url.pathname.endsWith(".html"))
-        ) {
-          cache.put(event.request, response.clone());
-        }
+        const response = await fetch(request);
+        if (response.ok && new URL(request.url).pathname.endsWith("/")) cache.put("./", response.clone());
         return response;
       } catch {
-        const fallback = await cache.match("./index.html");
-        return fallback || new Response("Offline", { status: 503 });
+        return (await cache.match("./")) ?? Response.error();
       }
-    })
-  );
+    }
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    const response = await fetch(request);
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  })());
 });

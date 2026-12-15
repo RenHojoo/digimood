@@ -9,9 +9,6 @@ on:
 permissions:
   contents: write
 
-env:
-  ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: false
-
 jobs:
   build:
     name: Build APK
@@ -30,11 +27,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build web app
-        run: npm run build
-
-      - name: Sync to Android
-        run: npx cap sync android
+      - name: Build web app and sync to Android
+        run: npm run sync
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -52,21 +46,38 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
-      - name: Build debug APK
+      - name: Derive version from tag
+        id: version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+            echo "code=$((MAJOR * 10000 + MINOR * 100 + PATCH))" >> "$GITHUB_OUTPUT"
+            echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=1" >> "$GITHUB_OUTPUT"
+            echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed release APK
         working-directory: ./android
-        run: gradle assembleDebug
+        run: |
+          gradle assembleRelease \
+            -PversionCode=${{ steps.version.outputs.code }} \
+            -PversionName="${{ steps.version.outputs.name }}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: digimood-apk
-          path: android/app/build/outputs/apk/debug/digimood.apk
+          path: android/app/build/outputs/apk/release/digimood.apk
           retention-days: 90
 
       - name: Attach APK to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: android/app/build/outputs/apk/debug/digimood.apk
+          files: android/app/build/outputs/apk/release/digimood.apk
           name: DigiMood ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
           generate_release_notes: true

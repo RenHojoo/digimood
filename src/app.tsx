@@ -33,6 +33,9 @@ function App() {
   }, [showMessage]);
   const [settings, setSettings] = usePersistentStorage('mood-settings', parseSettings, onWriteError);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  // The month grid's tapped-day selection (ring + entry preview). Owned here so
+  // both copies the zoom renders share one selection.
+  const [monthSelectedDate, setMonthSelectedDate] = useState<Date | null>(new Date());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [zoomTrigger, setZoomTrigger] = useState<{ direction: 'in' | 'out'; origin: { x: number; y: number } } | null>(null);
@@ -156,13 +159,13 @@ function App() {
     )},
     { key: 'month', content: (
       <div className="h-full">
-          <MonthView currentDate={currentDate} entries={entries} onEntryEdit={setSelectedDate} onDateChange={setCurrentDate} onCommitStart={setHeaderDateOverride} />
+          <MonthView currentDate={currentDate} entries={entries} selectedDate={monthSelectedDate} onSelectDate={setMonthSelectedDate} onEntryEdit={setSelectedDate} onDateChange={setCurrentDate} onCommitStart={setHeaderDateOverride} />
       </div>
     )},
     { key: 'year', content: (
         <YearView currentDate={yearDate} entries={entries} onDateChange={setYearDate} onMonthZoomIn={handleMonthZoomIn} onCommitStart={setHeaderDateOverride} />
     )},
-  ], [validEntries, searchQuery, currentDate, entries, yearDate, handleMonthZoomIn]);
+  ], [validEntries, searchQuery, currentDate, entries, yearDate, handleMonthZoomIn, monthSelectedDate]);
 
   return (
     <SettingsContext.Provider value={settingsValue}>

@@ -300,7 +300,7 @@ export const renderSearchExcerpt = (diary: string, query: string, moods: Moods):
     for (const [start, end] of matches) {
       if (start < last) { last = Math.max(last, end); continue; }
       if (start > last) nodes.push(run(`s${key++}`, seg, slice.slice(last, start)));
-      nodes.push(<mark key={`m${key++}`} style={HIGHLIGHT_STYLE}>{slice.slice(start, end)}</mark>);
+      nodes.push(<mark key={`m${key++}`} style={{ ...seg.style, ...HIGHLIGHT_STYLE }}>{slice.slice(start, end)}</mark>);
       last = end;
     }
     if (last < slice.length) nodes.push(run(`s${key++}`, seg, slice.slice(last)));

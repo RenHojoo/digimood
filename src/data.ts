@@ -44,12 +44,20 @@ export const mergeImportedEntries = (existing: MoodEntry[], imported: MoodEntry[
 // re-encoded as PNG (the canvas keeps the alpha channel) at the smaller size;
 // animated GIFs cannot be re-encoded without freezing them, so they are stored
 // as-is and the size cap is the only guardrail.
+// localStorage holds roughly 5 MB total; a bigger image fits the settings
+// preview but then fails to persist and silently reverts on the next launch.
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const checkSize = (dataUrl: string): string => {
+  if (dataUrl.length > MAX_IMAGE_BYTES) throw new Error('The image is too large to save');
+  return dataUrl;
+};
+
 export const compressImage = async (file: File, maxW = 1920, maxH = 1080, quality = 0.85): Promise<string> => {
   if (file.type === 'image/gif') {
     if (file.size > 2 * 1024 * 1024) throw new Error('GIF images must be under 2 MB');
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
+      reader.onload = () => resolve(checkSize(reader.result as string));
       reader.onerror = () => reject(new Error('Could not read the image'));
       reader.readAsDataURL(file);
     });
@@ -64,8 +72,8 @@ export const compressImage = async (file: File, maxW = 1920, maxH = 1080, qualit
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   // PNG keeps transparency; opaque images go to JPEG which is far smaller.
-  if (file.type === 'image/png') return canvas.toDataURL('image/png');
-  return canvas.toDataURL('image/jpeg', quality);
+  if (file.type === 'image/png') return checkSize(canvas.toDataURL('image/png'));
+  return checkSize(canvas.toDataURL('image/jpeg', quality));
 };
 
 // --- Backup format ---

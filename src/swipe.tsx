@@ -172,9 +172,10 @@ function useSwipeTrack(
     }, SWIPE_ANIMATION_MS);
   };
 
-  // A touch during a running animation finishes it on the spot: taps and drags
-  // right after a swipe must land on the view the swipe was settling on
-  // instead of being swallowed by the animation window.
+  // A drag that clears the dead zone during a running animation finishes it on
+  // the spot, so the drag continues from the view the swipe was settling on.
+  // Only drags get here: interrupting on touchstart would re-render under the
+  // finger before the click fires and swallow single taps.
   const interruptAnimation = () => {
     if (!isAnimating) return;
     clearTimeout(timeoutRef.current);
@@ -220,7 +221,7 @@ function useSwipeTrack(
 
   const move = (p: { clientX: number; clientY: number }) => {
     const s = g.current;
-    if (!s.dragging || isAnimating) return;
+    if (!s.dragging) return;
     const [primary, cross] = axis === 'x' ? [p.clientX, p.clientY] : [p.clientY, p.clientX];
     const along = primary - s.start;
     const across = cross - s.startCross;
@@ -229,6 +230,7 @@ function useSwipeTrack(
     if (!pastDeadzone(dx, dy)) return;
     s.lead ??= leadingAxis(dx, dy);
     if (s.lead !== axisName) return;
+    if (isAnimating) interruptAnimation();
     const atEdge = (activeIndex <= 0 && along > 0) || (activeIndex >= itemCount - 1 && along < 0);
     s.offset = atEdge ? along * RUBBERBAND_RESISTANCE : along;
     cancelRaf(rafRef.current);
@@ -241,6 +243,9 @@ function useSwipeTrack(
     cancelRaf(rafRef.current);
     const { offset: raw, lead, multiTouch } = s;
     Object.assign(s, { dragging: false, lead: null, offset: 0, multiTouch: false });
+    // No directional intent (a plain tap or jitter) settles nothing: resetting
+    // the offset here would yank a running animation back to its start panel.
+    if (lead === null) return;
 
     const size = containerSize || measure();
     const threshold = size * SWIPE_THRESHOLD_RATIO;
@@ -260,7 +265,6 @@ function useSwipeTrack(
   const onTouchStart = (e: React.TouchEvent) => {
     const s = g.current;
     if (e.touches.length >= 2) s.multiTouch = true;
-    if (isAnimating) interruptAnimation();
     if (pinchEnabled && e.touches.length >= 2) {
       resetDrag();
       s.pinching = true;
@@ -300,7 +304,7 @@ function useSwipeTrack(
     onTouchMove,
     onTouchEnd,
     onTouchCancel,
-    onMouseDown: (e: React.MouseEvent) => { interruptAnimation(); begin(e); },
+    onMouseDown: (e: React.MouseEvent) => begin(e),
     onMouseMove: (e: React.MouseEvent) => move(e),
     onMouseUp: release,
     onMouseLeave: release,
@@ -461,6 +465,9 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
         const target = zoomTargetOf(direction);
         if (target >= 0 && target < views.length) {
           pinchCommitted.current = true;
+          // A swipe animation still settling underneath would fight the zoom
+          // overlay for the track; drop it and zoom from the resting panel.
+          if (swipe.isAnimating) swipe.cancelAnimation();
           endPinch();
           setPinchScale(1);
           setPinchActive(false);

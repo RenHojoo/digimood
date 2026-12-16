@@ -309,18 +309,22 @@ const PANEL_KEYS = ['prev', 'current', 'next'];
 export const MonthView = memo<{
   currentDate: Date;
   entries: MoodEntry[];
+  selectedDate: Date | null;
+  onSelectDate: (date: Date | null) => void;
   onEntryEdit: (date: Date) => void;
   onDateChange: (date: Date) => void;
   onCommitStart?: (date: Date) => void;
-}>(({ currentDate, entries, onEntryEdit, onDateChange, onCommitStart }) => {
-  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+}>(({ currentDate, entries, selectedDate, onSelectDate, onEntryEdit, onDateChange, onCommitStart }) => {
+  // Selection state lives in App: the zoom renders this view twice (a
+  // throwaway overlay copy over the hidden real panel) and local state would
+  // let the two copies disagree, popping content in at the end of the zoom.
   const [previewDirection, setPreviewDirection] = useState<'left' | 'right' | null>(null);
   const [animationKey, setAnimationKey] = useState(0);
   const entriesMap = useMemo(() => indexEntriesByDate(entries), [entries]);
 
   const handleDayClick = useCallback((date: Date) => {
-    setSelectedDate(prev => prev && areSameDates(prev, date) ? null : date);
-  }, []);
+    onSelectDate(selectedDate && areSameDates(selectedDate, date) ? null : date);
+  }, [selectedDate, onSelectDate]);
 
   const selectedEntry = selectedDate ? entriesMap.get(formatDate(selectedDate)) : undefined;
 
@@ -331,8 +335,8 @@ export const MonthView = memo<{
     if (!isCurrentMonth(d, currentDate)) onDateChange(new Date(d.getFullYear(), d.getMonth(), 1));
     setPreviewDirection(direction > 0 ? 'right' : 'left');
     setAnimationKey(k => k + 1);
-    setSelectedDate(d);
-  }, [selectedDate, currentDate, onDateChange]);
+    onSelectDate(d);
+  }, [selectedDate, currentDate, onDateChange, onSelectDate]);
 
   const selectedDateKey = selectedDate ? formatDate(selectedDate) : null;
 
@@ -391,18 +395,24 @@ const YearGrid = memo<{
   year: number;
   entriesMap: Map<string, MoodEntry>;
   onMonthClick: (monthDate: Date, element: HTMLElement) => void;
-}>(({ year, entriesMap, onMonthClick }) => (
-  <div className="grid-responsive-3-4-6 app-gap-grid">
-    {getMonthsInYear(year).map(monthDate => (
-      <MiniMonth
-        key={`${year}-${monthDate.getMonth()}`}
-        monthDate={monthDate}
-        entriesMap={entriesMap}
-        onMonthClick={onMonthClick}
-      />
-    ))}
-  </div>
-));
+}>(({ year, entriesMap, onMonthClick }) => {
+  // Stable Date identities per year: the three panels share this list across
+  // renders, so swiping into an adjacent year updates the mini-months in place
+  // instead of tearing down and remounting all ~500 mood shapes.
+  const months = useMemo(() => getMonthsInYear(year), [year]);
+  return (
+    <div className="grid-responsive-3-4-6 app-gap-grid">
+      {months.map(monthDate => (
+        <MiniMonth
+          key={monthDate.getMonth()}
+          monthDate={monthDate}
+          entriesMap={entriesMap}
+          onMonthClick={onMonthClick}
+        />
+      ))}
+    </div>
+  );
+});
 
 export const YearView = memo<{
   currentDate: Date;

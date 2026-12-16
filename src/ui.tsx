@@ -216,6 +216,9 @@ export const IconButton: React.FC<
   </button>
 );
 
+// Mount order of currently open modals, so Escape closes only the topmost.
+const modalStack: symbol[] = [];
+
 export const Modal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
@@ -224,11 +227,18 @@ export const Modal: React.FC<{
   size?: 'sm' | 'md' | 'lg';
   showCloseButton?: boolean;
 }> = ({ isOpen, onClose, title, children, size = 'md', showCloseButton = true }) => {
+  // Stacked popups (settings behind the color picker) each listen for Escape;
+  // only the last one opened may react, or one keypress closes them all.
   useEffect(() => {
     if (!isOpen) return;
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const token = Symbol();
+    modalStack.push(token);
+    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape' && modalStack[modalStack.length - 1] === token) onClose(); };
     document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    return () => {
+      modalStack.splice(modalStack.indexOf(token), 1);
+      document.removeEventListener('keydown', handler);
+    };
   }, [isOpen, onClose]);
   if (!isOpen) return null;
   return (

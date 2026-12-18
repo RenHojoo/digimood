@@ -165,6 +165,28 @@ function useSwipeTrack(
     cancelRaf(rafRef.current);
   }, []);
 
+  // A tap that lands while a slide or bounce is still moving content under
+  // the pointer resolves to a different element at release than at press; the
+  // browser then clicks their common ancestor instead of what was tapped and
+  // the tap is lost. Retarget such a click to the element under the pointer;
+  // when nothing moved, the click already matches and this does nothing.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onClick = (e: MouseEvent) => {
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      const target = e.target as Node | null;
+      if (!hit || hit === target || (target !== null && hit.contains(target))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const button = hit.closest('button, a, [role=button]');
+      if (button) (button as HTMLButtonElement).click();
+      else hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+    };
+    el.addEventListener('click', onClick, true);
+    return () => el.removeEventListener('click', onClick, true);
+  }, []);
+
   const animateTo = (targetOffset: number, index: number) => {
     clearTimeout(timeoutRef.current);
     animTargetRef.current = index;
@@ -239,6 +261,10 @@ function useSwipeTrack(
   };
 
   const begin = (p: { clientX: number; clientY: number }) => {
+    // A plain press must not land a running slide: interrupting here replaces
+    // the content under the finger before release, so the click fires on the
+    // wrong element and the tap is lost. A developing drag lands it instead —
+    // move() interrupts once the dead zone is cleared.
     const [primary, cross] = axis === 'x' ? [p.clientX, p.clientY] : [p.clientY, p.clientX];
     Object.assign(g.current, { start: primary, startCross: cross, offset: 0, dragging: true, lead: null });
   };
@@ -299,10 +325,6 @@ function useSwipeTrack(
     }
     if (s.pinching || e.touches.length !== 1) return;
     s.multiTouch = false;
-    // Land the settling slide before the finger is down: a tap during the
-    // animation would otherwise hit a panel that is still moving and is then
-    // swapped out, so the click is lost and the user has to tap again.
-    if (isAnimating) interruptAnimation();
     begin(e.touches[0]);
   };
 

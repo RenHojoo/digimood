@@ -91,7 +91,13 @@ function App() {
   };
 
   const handleZoomIn = () => {
-    if (activeViewIndex > 0) changeView(VIEW_ORDER[activeViewIndex - 1]);
+    if (activeViewIndex <= 0) return;
+    // Mirror handleZoomOut: zooming in from year view must land on a month in
+    // the year on screen. Otherwise the month panel animates out of the right
+    // tile but shows a stale year, and the mid-zoom origin re-measure can't
+    // find that tile and falls back to a grid estimate — a visible hop mid-path.
+    if (activeView === 'year') setCurrentDate(new Date(yearDate.getFullYear(), currentDate.getMonth(), 1));
+    changeView(VIEW_ORDER[activeViewIndex - 1]);
   };
 
   const handleZoomOut = () => {
@@ -121,6 +127,10 @@ function App() {
   // Measured after the DOM commit so the positions are current.
   useLayoutEffect(() => {
     if (activeView === 'day') { setZoomOrigin(null); return; }
+    // A running zoom scales its panels: any rect measured now is the scaled
+    // one, and storing it would anchor the next zoom on a shifted point.
+    // Skip instead — the last clean at-rest measurement stays the anchor.
+    if (document.querySelector('.zoom-in-incoming, .zoom-in-outgoing, .zoom-out-incoming, .zoom-out-outgoing, .pinch-active')) return;
     const month = currentDate.getMonth();
     const year = (activeView === 'year' ? yearDate : currentDate).getFullYear();
     const tile = document.querySelector<HTMLElement>(`[data-month-key="${year}-${month}"]`);

@@ -2,14 +2,13 @@ import React from 'react';
 import { Image, RotateCcw, Sun, Moon } from './ui';
 import { MOOD_COLORS, MOOD_SHAPES, DEFAULT_SETTINGS, type ColorKey } from './types';
 import { MoodShape } from './MoodComponents';
-import { useSettings, useUpdateSettings } from './hooks';
+import { useStore, updateSettings } from './store';
 
 export const ThemeSettingsSection: React.FC<{
   onAskReset: () => void;
   onOpenColorPicker: (key: ColorKey) => void;
 }> = ({ onAskReset, onOpenColorPicker }) => {
-  const settings = useSettings();
-  const updateSettings = useUpdateSettings();
+  const settings = useStore(s => s.settings);
   const { base, accent, text, moods } = settings.customColors;
   const moonOn = settings.moonPhaseBrightness !== 0;
   const today = new Date();

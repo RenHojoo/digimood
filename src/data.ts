@@ -1,16 +1,13 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { MoodEntry, MoodColor } from './types';
 import { MOOD_COLORS } from './types';
-import { parseDate, formatDate, formatDisplayDate, isValidCalendarDate } from './utils';
-import { normalizeDiary, serializeColorTags, fold, searchTerms, diarySearchText } from './rich-text';
+import { parseDate, formatDate, formatDisplayDate, getMonthName, isValidCalendarDate } from './utils';
+import { normalizeDiary, serializeColorTags, fold, searchTerms, diaryPlainText } from './rich-text';
+import { hasContent } from './store';
 
 export type Notify = (message: string, type?: 'success' | 'error') => void;
 
 // --- Entry helpers ---
-
-// An entry is worth keeping only if something was filled in: a chosen mood or
-// any diary text. Grey + empty means "delete me".
-export const hasContent = (e: MoodEntry): boolean => e.mood !== 'grey' || e.diary.trim().length > 0;
 
 // Dates are zero-padded YYYY-MM-DD, so plain string order is chronological.
 export const sortEntriesByDate = (entries: MoodEntry[], asc = true): MoodEntry[] =>
@@ -19,13 +16,27 @@ export const sortEntriesByDate = (entries: MoodEntry[], asc = true): MoodEntry[]
 export const indexEntriesByDate = (entries: MoodEntry[]): Map<string, MoodEntry> =>
   new Map(entries.map(e => [e.date, e]));
 
+// The folded diary and date text each entry is matched against. Built once per
+// entry (entries are immutable, so edits produce a fresh object and a fresh
+// index); every later keystroke is plain string search.
+const searchIndex = new WeakMap<MoodEntry, { diary: string; date: string }>();
+const indexOf = (e: MoodEntry) => {
+  let hit = searchIndex.get(e);
+  if (!hit) {
+    hit = { diary: fold(diaryPlainText(e.diary)), date: fold(formatDisplayDate(parseDate(e.date))) };
+    searchIndex.set(e, hit);
+  }
+  return hit;
+};
+
 export const filterEntriesBySearch = (entries: MoodEntry[], query: string, labels: Record<MoodColor, string>): MoodEntry[] => {
   if (!query.trim()) return entries;
   const terms = searchTerms(query);
+  const foldedLabels = Object.fromEntries(Object.entries(labels).map(([mood, label]) => [mood, fold(label)]));
   return entries.filter(e => {
-    const haystacks = [fold(diarySearchText(e.diary)), fold(formatDisplayDate(parseDate(e.date))), fold(labels[e.mood])];
-    const matches = (t: string) => haystacks.some(h => h.includes(t));
-    return terms.every(matches);
+    const { diary, date } = indexOf(e);
+    const label = foldedLabels[e.mood];
+    return terms.every(t => diary.includes(t) || date.includes(t) || label.includes(t));
   });
 };
 
@@ -47,33 +58,41 @@ export const mergeImportedEntries = (existing: MoodEntry[], imported: MoodEntry[
 // localStorage holds roughly 5 MB total; a bigger image fits the settings
 // preview but then fails to persist and silently reverts on the next launch.
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const TOO_LARGE = 'The image is too large to save';
+
 const checkSize = (dataUrl: string): string => {
-  if (dataUrl.length > MAX_IMAGE_BYTES) throw new Error('The image is too large to save');
+  if (dataUrl.length > MAX_IMAGE_BYTES) throw new Error(TOO_LARGE);
   return dataUrl;
 };
 
+const readAsDataUrl = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error('Could not read the image'));
+    reader.readAsDataURL(file);
+  });
+
 export const compressImage = async (file: File, maxW = 1920, maxH = 1080, quality = 0.85): Promise<string> => {
   if (file.type === 'image/gif') {
-    if (file.size > 2 * 1024 * 1024) throw new Error('GIF images must be under 2 MB');
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(checkSize(reader.result as string));
-      reader.onerror = () => reject(new Error('Could not read the image'));
-      reader.readAsDataURL(file);
-    });
+    // The data URL is a third larger than the file: refuse before reading a huge one.
+    if (file.size * 4 / 3 > MAX_IMAGE_BYTES) throw new Error(TOO_LARGE);
+    return checkSize(await readAsDataUrl(file));
   }
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, maxW / bitmap.width, maxH / bitmap.height);
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas not available');
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  // PNG keeps transparency; opaque images go to JPEG which is far smaller.
-  if (file.type === 'image/png') return checkSize(canvas.toDataURL('image/png'));
-  return checkSize(canvas.toDataURL('image/jpeg', quality));
+  try {
+    const scale = Math.min(1, maxW / bitmap.width, maxH / bitmap.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas not available');
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    // PNG keeps transparency; opaque images go to JPEG which is far smaller.
+    return checkSize(file.type === 'image/png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', quality));
+  } finally {
+    bitmap.close();
+  }
 };
 
 // --- Backup format ---
@@ -83,41 +102,53 @@ const EMOJI_TO_MOOD: Record<string, MoodColor> = {
 };
 const MOOD_TO_EMOJI = Object.fromEntries(Object.entries(EMOJI_TO_MOOD).map(([emoji, mood]) => [mood, emoji])) as Record<MoodColor, string>;
 
-const requireEntries = (entries: MoodEntry[]): MoodEntry[] => {
+// What an import found. `skipped` counts rows that were not valid entries; a
+// grey mood with no text is a deliberately empty day and is dropped without
+// being counted.
+export interface ImportResult { entries: MoodEntry[]; skipped: number }
+
+const requireEntries = (entries: MoodEntry[], skipped: number): ImportResult => {
   const valid = entries.filter(hasContent);
   if (!valid.length) throw new Error('No valid entries found in the file. Please check the format.');
-  return valid;
+  return { entries: valid, skipped };
 };
 
-const exportEntriesJson = (entries: MoodEntry[]): string =>
-  JSON.stringify(
-    sortEntriesByDate(entries, false).map(e => ({
-      date: e.date,
-      mood: MOOD_TO_EMOJI[e.mood],
-      entry: serializeColorTags(normalizeDiary(e.diary)),
-    })),
-    null,
-    2,
-  );
+// Serializing parses every diary, so a long journal is worked through in
+// slices that hand control back to the browser: the UI keeps painting and the
+// app never looks hung.
+const SLICE_MS = 30;
+const exportEntriesJson = async (entries: MoodEntry[]): Promise<string> => {
+  const rows: { date: string; mood: string; entry: string }[] = [];
+  let sliceStart = performance.now();
+  for (const e of sortEntriesByDate(entries, false)) {
+    rows.push({ date: e.date, mood: MOOD_TO_EMOJI[e.mood], entry: serializeColorTags(normalizeDiary(e.diary)) });
+    if (performance.now() - sliceStart > SLICE_MS) {
+      await new Promise(resolve => setTimeout(resolve));
+      sliceStart = performance.now();
+    }
+  }
+  return JSON.stringify(rows, null, 2);
+};
 
-const importEntriesJson = (content: string): MoodEntry[] => {
+const parseJsonRow = (item: unknown): MoodEntry | null => {
+  if (!item || typeof item !== 'object') return null;
+  const { date, mood, entry } = item as Record<string, unknown>;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const [y, m, d] = date.split('-').map(Number);
+  const moodColor = typeof mood === 'string' ? EMOJI_TO_MOOD[mood] ?? MOOD_COLORS.find(c => c === mood) : undefined;
+  if (!moodColor || !isValidCalendarDate(y, m - 1, d)) return null;
+  return { date, mood: moodColor, diary: normalizeDiary(typeof entry === 'string' ? entry : '') };
+};
+
+const importEntriesJson = (content: string): ImportResult => {
   let parsed: unknown;
   try { parsed = JSON.parse(content); } catch { throw new Error('Not a valid backup file: the content is not valid JSON.'); }
   const raw = Array.isArray(parsed) ? parsed : (parsed as { entries?: unknown } | null)?.entries;
   if (!Array.isArray(raw)) throw new Error('No entries found in the file: expected a JSON array or an object with an "entries" array.');
 
-  const entries: MoodEntry[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const { date, mood, entry } = item as Record<string, unknown>;
-    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
-    const [y, m, d] = date.split('-').map(Number);
-    if (!isValidCalendarDate(y, m - 1, d)) continue;
-    const moodColor = typeof mood === 'string' ? EMOJI_TO_MOOD[mood] ?? MOOD_COLORS.find(c => c === mood) : undefined;
-    if (!moodColor) continue;
-    entries.push({ date, mood: moodColor, diary: normalizeDiary(typeof entry === 'string' ? entry : '') });
-  }
-  return requireEntries(entries);
+  const rows = raw.map(parseJsonRow);
+  const entries = rows.filter((e): e is MoodEntry => e !== null);
+  return requireEntries(entries, rows.length - entries.length);
 };
 
 // Legacy plain-text backups: a header line "🔴 JANUARY 5 2024, MONDAY"
@@ -125,21 +156,26 @@ const importEntriesJson = (content: string): MoodEntry[] => {
 const TXT_HEADER = /^([⚪🔴🟠🟡🟢🔵🟣])\s+(\p{L}+)\s+(\d+)\s+(\d{4}),\s+\p{L}+$/u;
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+// Old backups name the month in English or in the language the app was in.
 const monthIndex = (name: string): number => {
   const up = name.toUpperCase();
   return MONTH_NAMES.findIndex((english, i) =>
-    english.toUpperCase() === up || new Date(2024, i, 1).toLocaleDateString(undefined, { month: 'long' }).toUpperCase() === up);
+    english.toUpperCase() === up || getMonthName(new Date(2000, i, 1)).toUpperCase() === up);
 };
 
-const importEntries = (content: string): MoodEntry[] => {
+const importEntries = (content: string): ImportResult => {
   const entries: MoodEntry[] = [];
+  let skipped = 0;
   let current: { header: RegExpMatchArray; lines: string[] } | null = null;
 
   const finish = () => {
     if (!current) return;
     const [, emoji, monthName, day, year] = current.header;
     const month = monthIndex(monthName);
-    if (month === -1 || !isValidCalendarDate(+year, month, +day)) return;
+    if (month === -1 || !isValidCalendarDate(+year, month, +day)) {
+      skipped++;
+      return;
+    }
     entries.push({
       date: formatDate(new Date(+year, month, +day)),
       mood: EMOJI_TO_MOOD[emoji],
@@ -157,10 +193,10 @@ const importEntries = (content: string): MoodEntry[] => {
     }
   }
   finish();
-  return requireEntries(entries);
+  return requireEntries(entries, skipped);
 };
 
-export const readBackupFile = async (file: File): Promise<MoodEntry[]> => {
+export const readBackupFile = async (file: File): Promise<ImportResult> => {
   const name = file.name.toLowerCase();
   if (!name.endsWith('.json') && !name.endsWith('.txt')) throw new Error('Please select a .json or .txt backup file.');
   const text = await file.text();
@@ -170,9 +206,13 @@ export const readBackupFile = async (file: File): Promise<MoodEntry[]> => {
 
 // --- Export / share ---
 
+// stage() carries the backup text; export()/share() carry only a name. Android
+// saves a pending call's data into the Activity state, so the big payload must
+// never travel with the call that opens the file picker or share sheet.
 interface FileExportPlugin {
-  export(options: { content: string; filename: string }): Promise<void>;
-  share(options: { content: string; filename: string; title: string }): Promise<void>;
+  stage(options: { content: string; filename: string }): Promise<void>;
+  export(options: { filename: string }): Promise<void>;
+  share(options: { filename: string; title: string }): Promise<void>;
 }
 
 // Native only (see FileExportPlugin.java); the web build uses download/Web Share.
@@ -181,14 +221,13 @@ const FileExport = registerPlugin<FileExportPlugin>('FileExport');
 const isCancellation = (error: unknown): boolean =>
   error instanceof Error && /cancel|dismiss|abort/i.test(`${error.name} ${error.message}`);
 
-const prepareBackup = (entries: MoodEntry[], notify: Notify, verb: string) => {
-  const valid = entries.filter(hasContent);
-  if (!valid.length) {
+// Stored entries always have content (the store drops empty ones).
+const prepareBackup = async (entries: MoodEntry[], notify: Notify, verb: string) => {
+  if (!entries.length) {
     notify(`No entries to ${verb}.`, 'error');
     return null;
   }
-  const t = new Date();
-  return { count: valid.length, content: exportEntriesJson(valid), filename: `digimood-${formatDate(t)}.json` };
+  return { count: entries.length, content: await exportEntriesJson(entries), filename: `digimood-${formatDate(new Date())}.json` };
 };
 
 const downloadBlob = (content: string, filename: string): void => {
@@ -203,17 +242,17 @@ const downloadBlob = (content: string, filename: string): void => {
 };
 
 export const exportData = async (entries: MoodEntry[], notify: Notify): Promise<void> => {
-  const backup = prepareBackup(entries, notify, 'export');
-  if (!backup) return;
-  const { count, content, filename } = backup;
-
-  if (!Capacitor.isNativePlatform()) {
-    downloadBlob(content, filename);
-    notify(`Exported ${count} entries.`);
-    return;
-  }
   try {
-    await FileExport.export({ content, filename });
+    const backup = await prepareBackup(entries, notify, 'export');
+    if (!backup) return;
+    const { count, content, filename } = backup;
+
+    if (!Capacitor.isNativePlatform()) {
+      downloadBlob(content, filename);
+    } else {
+      await FileExport.stage({ content, filename });
+      await FileExport.export({ filename });
+    }
     notify(`Exported ${count} entries.`);
   } catch (error) {
     if (!isCancellation(error)) notify('Export failed. Please try again.', 'error');
@@ -221,13 +260,14 @@ export const exportData = async (entries: MoodEntry[], notify: Notify): Promise<
 };
 
 export const shareData = async (entries: MoodEntry[], notify: Notify): Promise<void> => {
-  const backup = prepareBackup(entries, notify, 'share');
-  if (!backup) return;
-  const { count, content, filename } = backup;
-
   try {
+    const backup = await prepareBackup(entries, notify, 'share');
+    if (!backup) return;
+    const { count, content, filename } = backup;
+
     if (Capacitor.isNativePlatform()) {
-      await FileExport.share({ content, filename, title: 'Share export...' });
+      await FileExport.stage({ content, filename });
+      await FileExport.share({ filename, title: 'Share export...' });
       notify(`Shared ${count} entries.`);
       return;
     }

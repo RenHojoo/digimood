@@ -1,15 +1,12 @@
 import React, { useState, useRef } from 'react';
 import { Upload, Download, Share2, Trash2, Button, ConfirmModal } from './ui';
 import { exportData, shareData, readBackupFile, mergeImportedEntries, type Notify } from './data';
-import type { MoodEntry } from './types';
+import { useStore, updateEntries } from './store';
 
 type Busy = 'export' | 'share' | null;
 
-export const DataManagementSection: React.FC<{
-  entries: MoodEntry[];
-  setEntries: (update: (prev: MoodEntry[]) => MoodEntry[]) => void;
-  showMessage: Notify;
-}> = ({ entries, setEntries, showMessage }) => {
+export const DataManagementSection: React.FC<{ showMessage: Notify }> = ({ showMessage }) => {
+  const entries = useStore(s => s.entries);
   const [busy, setBusy] = useState<Busy>(null);
   const [showImportConfirm, setShowImportConfirm] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -29,9 +26,12 @@ export const DataManagementSection: React.FC<{
     event.target.value = '';
     if (!file) return;
     try {
-      const imported = await readBackupFile(file);
-      setEntries(prev => mergeImportedEntries(prev, imported));
-      showMessage(`Imported ${imported.length} ${imported.length === 1 ? 'entry' : 'entries'}.`);
+      const { entries: imported, skipped } = await readBackupFile(file);
+      // A failed write has already been reported; don't announce success over it.
+      if (!updateEntries(prev => mergeImportedEntries(prev, imported))) return;
+      const done = `Imported ${imported.length} ${imported.length === 1 ? 'entry' : 'entries'}.`;
+      if (skipped) showMessage(`${done} Skipped ${skipped} invalid ${skipped === 1 ? 'row' : 'rows'}.`, 'error');
+      else showMessage(done);
     } catch (err) {
       showMessage(`Import failed: ${err instanceof Error ? err.message : 'unknown error'}`, 'error');
     }
@@ -100,7 +100,7 @@ export const DataManagementSection: React.FC<{
         description="All your entries will be permanently deleted from this device. This action cannot be undone (make sure to export a backup)!"
         confirmLabel="Delete All"
         onConfirm={() => {
-          setEntries(() => []);
+          updateEntries(() => []);
           setShowDeleteConfirm(false);
           showMessage('All entries deleted.');
         }}

@@ -2,21 +2,19 @@ import type { CSSProperties, ReactNode } from 'react';
 import { DEFAULT_SETTINGS, MOOD_COLORS, type MoodColor } from './types';
 import { rgbStringToHex } from './utils';
 
-type Moods = Record<MoodColor, string>;
-
 // --- Search text folding ---
 
 // Lower-cases and strips accents without ever changing a character's length,
 // so indexes into the folded text stay valid in the original (NFD would
 // otherwise expand e.g. Hangul syllables into several jamo).
 const foldChar = (ch: string): string => {
-  const folded = ch.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const folded = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return folded.length === ch.length ? folded : ch;
 };
 
 export const fold = (s: string): string => s.replace(/[A-Z]|[^\x00-\x7F]/gu, foldChar);
 
-export const parseSearchQuery = (query: string): { exact: string; tokens: string[] } => {
+const parseSearchQuery = (query: string): { exact: string; tokens: string[] } => {
   const trimmed = query.trim();
   if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
     return { exact: fold(trimmed.slice(1, -1)), tokens: [] };
@@ -31,7 +29,7 @@ export const searchTerms = (query: string): string[] => {
 };
 
 // Non-overlapping, left-to-right term occurrences in already-folded text.
-export const findMatches = (folded: string, terms: string[]): [number, number][] =>
+const findMatches = (folded: string, terms: string[]): [number, number][] =>
   terms.flatMap(term => {
     const hits: [number, number][] = [];
     for (let i = folded.indexOf(term); i !== -1; i = folded.indexOf(term, i + term.length)) {
@@ -48,6 +46,9 @@ export const findMatches = (folded: string, terms: string[]): [number, number][]
 // editor itself produces.
 
 const KEPT_TAGS = new Set(['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'br', 'div']);
+// Pasted block elements keep their line structure: each becomes a <div>, which
+// normalizeHTML later turns into a line break.
+const BLOCK_TAGS = new Set(['p', 'li', 'blockquote', 'pre', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const DROPPED_TAGS = new Set(['script', 'style', 'template', 'noscript', 'title', 'head']);
 const MOODS = new Set<string>(MOOD_COLORS);
 
@@ -70,8 +71,8 @@ function copyAllowed(from: Node, to: Node, keepColors: boolean): void {
       if (mood && MOODS.has(mood)) span.dataset.mood = mood;
       to.appendChild(span);
       copyAllowed(el, span, true);
-    } else if (KEPT_TAGS.has(tag)) {
-      const copy = document.createElement(tag);
+    } else if (KEPT_TAGS.has(tag) || BLOCK_TAGS.has(tag)) {
+      const copy = document.createElement(BLOCK_TAGS.has(tag) ? 'div' : tag);
       to.appendChild(copy);
       copyAllowed(el, copy, keepColors);
     } else {
@@ -188,15 +189,6 @@ function normalizeHTML(html: string): string {
 // Everything that turns raw/legacy diary text into stored HTML.
 export const normalizeDiary = (diary: string): string => normalizeHTML(convertColorTags(diary));
 
-// Writes mood-linked spans using the current palette.
-export function applyMoodColors(html: string, moods: Moods): string {
-  const root = parseHTML(html);
-  root.querySelectorAll<HTMLElement>('span[data-mood]').forEach(span => {
-    span.style.color = moods[span.dataset.mood as MoodColor];
-  });
-  return root.innerHTML;
-}
-
 // --- Rendering ---
 
 interface Segment {
@@ -208,7 +200,7 @@ interface Segment {
 
 // Flattens diary HTML into text runs and line breaks, each with its resolved
 // style and character offset.
-function collectSegments(root: Node, moods: Moods): Segment[] {
+function collectSegments(root: Node): Segment[] {
   const segments: Segment[] = [];
   let pos = 0;
   const walk = (node: Node, style: CSSProperties) => {
@@ -233,7 +225,8 @@ function collectSegments(root: Node, moods: Moods): Segment[] {
       else if (tag === 's' || tag === 'strike' || tag === 'del')
         next.textDecoration = [style.textDecoration, 'line-through'].filter(Boolean).join(' ');
       else if (tag === 'span') {
-        const color = (el.dataset.mood && moods[el.dataset.mood as MoodColor]) || el.style.color;
+        // Mood-linked text follows the live palette through its CSS variable.
+        const color = el.dataset.mood && MOODS.has(el.dataset.mood) ? `var(--mood-${el.dataset.mood})` : el.style.color;
         if (color) next.color = color;
       }
       walk(el, next);
@@ -246,16 +239,25 @@ function collectSegments(root: Node, moods: Moods): Segment[] {
 const run = (key: string, seg: Segment, text = seg.text) => <span key={key} style={seg.style}>{text}</span>;
 
 // The diary's visible text (line breaks included) — the haystack search matches
-// against, so every match has something on screen to highlight. Raw HTML markup
-// (attributes like data-mood) must never match a query.
-export const diarySearchText = (diary: string): string =>
-  collectSegments(parseHTML(diary), DEFAULT_SETTINGS.customColors.moods).map(s => s.text).join('');
+// against, so every match has something on screen to highlight. Stored diaries
+// are normalized HTML, so tags can be stripped as text: no DOM parsing, which
+// keeps matching thousands of entries cheap. Tag attributes (data-mood) never
+// match a query because they are removed with the tags.
+const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&nbsp;': '\u00a0', '&quot;': '"', '&#39;': "'" };
+export const diaryPlainText = (diary: string): string =>
+  diary.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&(?:amp|lt|gt|nbsp|quot|#39);/g, m => ENTITIES[m]);
 
-export const renderDiaryContent = (diary: string, moods: Moods): ReactNode => {
-  if (!diary) return null;
-  // Plain flow with <br> breaks — identical line spacing to the editor.
-  const segments = collectSegments(parseHTML(diary), moods);
-  return segments.map((seg, i) => (seg.isBreak ? <br key={i} /> : run(String(i), seg)));
+// Stored diary HTML for display. It is re-sanitized (storage is untrusted) and
+// the result cached, so scrolling back to a card never parses it again.
+const cleanCache = new Map<string, string>();
+export const cleanDiaryHtml = (diary: string): string => {
+  let clean = cleanCache.get(diary);
+  if (clean === undefined) {
+    clean = parseHTML(diary).innerHTML;
+    if (cleanCache.size >= 200) cleanCache.clear();
+    cleanCache.set(diary, clean);
+  }
+  return clean;
 };
 
 const HIGHLIGHT_STYLE: CSSProperties = { backgroundColor: 'var(--c-accent)', color: '#000' };
@@ -264,14 +266,14 @@ const CONTEXT_AFTER = 120;
 
 // Shows the part of the diary around the first search hit, with every hit
 // inside the excerpt highlighted.
-export const renderSearchExcerpt = (diary: string, query: string, moods: Moods): ReactNode => {
+export const renderSearchExcerpt = (diary: string, query: string): ReactNode => {
   const terms = searchTerms(query);
-  const segments = collectSegments(parseHTML(diary), moods);
+  const segments = collectSegments(parseHTML(diary));
   const plain = segments.map(s => s.text).join('');
   const folded = fold(plain);
 
   const hits = terms.map(t => folded.indexOf(t)).filter(i => i !== -1);
-  if (!hits.length) return renderDiaryContent(diary, moods);
+  if (!hits.length) return null;
 
   const matchStart = Math.min(...hits);
   const exact = parseSearchQuery(query).exact;

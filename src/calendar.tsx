@@ -1,13 +1,13 @@
-import { useRef, useMemo, useState, useCallback, useEffect, memo, useLayoutEffect, type KeyboardEvent } from 'react';
+import { useRef, useMemo, useState, useCallback, useEffect, useDeferredValue, memo, useLayoutEffect, type KeyboardEvent } from 'react';
 import type { CSSProperties, MouseEvent } from 'react';
 import type { MoodEntry, MoodColor } from './types';
-import { navigateDate, getMonthsInYear, parseDate, areSameDates, isCurrentMonth, isToday, formatDate, getCalendarGrid, formatDisplayDate } from './utils';
+import { navigateDate, getMonthsInYear, getMonthName, parseDate, areSameDates, isCurrentMonth, isToday, formatDate, getCalendarGrid, formatDisplayDate } from './utils';
 import { filterEntriesBySearch, sortEntriesByDate, indexEntriesByDate } from './data';
-import { renderDiaryContent, renderSearchExcerpt, renderHighlightedText, searchTerms, fold } from './rich-text';
+import { cleanDiaryHtml, renderSearchExcerpt, renderHighlightedText, searchTerms, fold } from './rich-text';
 import { useHorizontalSwipe, VerticalSwipeTrack } from './swipe';
 import { Pencil } from './ui';
 import { MoodShape } from './MoodComponents';
-import { useSettings } from './hooks';
+import { useStore } from './store';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -66,7 +66,9 @@ const EntryPreview = memo<{
   expanded?: boolean;
   onToggleExpand?: (key: string) => void;
 }>(({ date, entry, onEdit, searchQuery = '', onSwipePrev, onSwipeNext, expanded = false, onToggleExpand }) => {
-  const { dayViewPreviewLines, customColors, customLabels, fontScale } = useSettings();
+  const dayViewPreviewLines = useStore(s => s.settings.dayViewPreviewLines);
+  const customLabels = useStore(s => s.settings.customLabels);
+  const fontScale = useStore(s => s.settings.fontScale);
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLParagraphElement>(null);
   const [needsTruncation, setNeedsTruncation] = useState(false);
@@ -78,7 +80,6 @@ const EntryPreview = memo<{
   const inList = onToggleExpand !== undefined;
   const isSearching = searchQuery.trim().length > 0;
   const formattedDate = formatDisplayDate(date);
-  const moods = customColors.moods;
   // Highlight exactly what the search matched: date text, mood label, diary.
   const terms = isSearching ? searchTerms(searchQuery) : [];
   const labelMatch = isSearching && entry && terms.some(t => fold(customLabels[entry.mood]).includes(t));
@@ -124,18 +125,20 @@ const EntryPreview = memo<{
     onToggleExpand?.(key);
   };
 
-  const diaryContent = useMemo(() => {
-    const diary = entry?.diary;
-    if (!diary) return null;
-    return isSearching ? renderSearchExcerpt(diary, searchQuery, moods) : renderDiaryContent(diary, moods);
-  }, [entry?.diary, searchQuery, isSearching, moods]);
-
+  // While searching, the part of the diary around the hit is highlighted;
+  // otherwise the stored HTML is shown as is, so the card matches the editor.
+  const diary = entry?.diary;
+  const excerpt = useMemo(
+    () => (isSearching && diary ? renderSearchExcerpt(diary, searchQuery) : null),
+    [diary, searchQuery, isSearching],
+  );
+  const diaryHtml = useMemo(() => (diary && !excerpt ? cleanDiaryHtml(diary) : ''), [diary, excerpt]);
   useLayoutEffect(() => {
     const el = contentRef.current;
     if (!inList || isSearching || !el) return;
     const lineHeight = parseFloat(getComputedStyle(el).lineHeight);
     setNeedsTruncation(el.scrollHeight > lineHeight * (dayViewPreviewLines + 0.5));
-  }, [inList, isSearching, diaryContent, dayViewPreviewLines, fontScale]);
+  }, [inList, isSearching, diary, dayViewPreviewLines, fontScale]);
 
   const swipe = useHorizontalSwipe({
     threshold: 60,
@@ -148,6 +151,11 @@ const EntryPreview = memo<{
 
   const editEntry = (e: MouseEvent) => { e.stopPropagation(); onEdit(); };
   const editLabel = entry ? 'Edit entry' : 'Add entry';
+  const contentProps = {
+    ref: contentRef,
+    className: `entry-content${inList && !isSearching && needsTruncation ? ` entry-content-truncated needs-truncation${expanded ? ' entry-expanded' : ''}` : ''}`,
+    style: { '--preview-lines': dayViewPreviewLines, ...(fullHeight !== null && { '--full-height': `${fullHeight}px` }) } as CSSProperties,
+  };
 
   return (
     <div
@@ -168,8 +176,8 @@ const EntryPreview = memo<{
         <h3 className="entry-date">{isSearching ? renderHighlightedText(formattedDate, searchQuery) : formattedDate}</h3>
         <div className="entry-mood-indicator">
           <div className="flex items-center gap-2">
-            <button onClick={editEntry} className="p-1 rounded-lg transition-colors hover:bg-black/10 flex-shrink-0" aria-label={editLabel} type="button">
-              <Pencil className="w-4 h-4" style={{ color: 'var(--c-text)' }} />
+            <button onClick={editEntry} className="icon-button p-1 flex-shrink-0" aria-label={editLabel} type="button">
+              <Pencil className="w-4 h-4" />
             </button>
             <button
               onClick={editEntry}
@@ -183,18 +191,9 @@ const EntryPreview = memo<{
           </div>
         </div>
       </div>
-      {entry?.diary && (
-        <p
-          ref={contentRef}
-          className={`entry-content${inList && !isSearching && needsTruncation ? ` entry-content-truncated needs-truncation${expanded ? ' entry-expanded' : ''}` : ''}`}
-          style={{
-            '--preview-lines': dayViewPreviewLines,
-            ...(fullHeight !== null && { '--full-height': `${fullHeight}px` }),
-          } as CSSProperties}
-        >
-          {diaryContent}
-        </p>
-      )}
+      {entry?.diary && (excerpt
+        ? <p {...contentProps}>{excerpt}</p>
+        : <p {...contentProps} dangerouslySetInnerHTML={{ __html: diaryHtml }} />)}
     </div>
   );
 });
@@ -207,10 +206,10 @@ const MiniMonth = memo<{
   const days = useMemo(() => getCalendarGrid(monthDate).map((date, i) =>
     isCurrentMonth(date, monthDate)
       ? <MoodShape key={i} date={date} mood={entriesMap.get(formatDate(date))?.mood || 'grey'} size="sm" className="mini-month-shape" />
-      : <div key={i} className="mini-month-shape" style={{ opacity: 0 }} />,
+      : <div key={i} className="mini-month-shape" />,
   ), [monthDate, entriesMap]);
 
-  const monthName = monthDate.toLocaleDateString(undefined, { month: 'long' });
+  const monthName = getMonthName(monthDate);
 
   return (
     <button
@@ -227,38 +226,60 @@ const MiniMonth = memo<{
   );
 });
 
+// The list renders a page at a time and appends the next one as the end comes
+// into view, so a journal of thousands of entries costs the same as a short one.
+const PAGE_SIZE = 30;
+
 export const DayView = memo<{
   entries: MoodEntry[];
   onEntryClick: (entry: MoodEntry) => void;
   searchQuery?: string;
 }>(({ entries, onEntryClick, searchQuery = '' }) => {
-  const { customLabels } = useSettings();
+  const customLabels = useStore(s => s.settings.customLabels);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  // Typing stays instant; the list catches up in the background.
+  const query = useDeferredValue(searchQuery);
+  const [paging, setPaging] = useState({ query, count: PAGE_SIZE });
+  const count = paging.query === query ? paging.count : PAGE_SIZE;
 
   const sortedEntries = useMemo(
-    () => sortEntriesByDate(filterEntriesBySearch(entries, searchQuery, customLabels), false),
-    [entries, searchQuery, customLabels],
+    () => sortEntriesByDate(filterEntriesBySearch(entries, query, customLabels), false),
+    [entries, query, customLabels],
   );
 
   const toggleExpanded = useCallback((key: string) => setExpandedKey(k => (k === key ? null : key)), []);
 
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const hasMore = count < sortedEntries.length;
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      ([hit]) => { if (hit.isIntersecting) setPaging({ query, count: count + PAGE_SIZE }); },
+      { root: sentinel.closest('.scroll-area-scroller'), rootMargin: '1200px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, count, query]);
+
   if (sortedEntries.length === 0) {
-    return <div role="list" aria-label="Mood entries"><EmptyState searching={searchQuery.trim().length > 0} /></div>;
+    return <EmptyState searching={query.trim().length > 0} />;
   }
 
   return (
-    <div className="app-gap-list" role="list" aria-label="Mood entries">
-      {sortedEntries.map(entry => (
+    <div className="app-gap-list" role="group" aria-label="Mood entries">
+      {sortedEntries.slice(0, count).map(entry => (
         <EntryPreview
           key={entry.date}
           date={parseDate(entry.date)}
           entry={entry}
           onEdit={() => onEntryClick(entry)}
-          searchQuery={searchQuery}
+          searchQuery={query}
           expanded={expandedKey === entry.date}
           onToggleExpand={toggleExpanded}
         />
       ))}
+      {hasMore && <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />}
     </div>
   );
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 // Inline SVG icons (Lucide shapes).
 
@@ -209,41 +209,58 @@ export const Button: React.FC<
 );
 
 export const IconButton: React.FC<
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { icon: React.ReactNode; size?: 'sm' | 'md' | 'lg' }
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { icon: React.ReactNode; size?: 'md' | 'lg' }
 > = ({ icon, size = 'md', className = '', ...props }) => (
   <button {...props} className={`icon-button icon-button-${size} ${className}`}>
     {icon}
   </button>
 );
 
-// Mount order of currently open modals, so Escape closes only the topmost.
-const modalStack: symbol[] = [];
+// Currently open modals, in the order they opened. Escape and the Android back
+// button only ever act on the last one, so a single press never closes a whole
+// stack of popups (settings behind the color picker behind a confirmation).
+const modalStack: { close: () => void }[] = [];
+
+/** Closes the topmost open modal; false when none is open. */
+export const closeTopModal = (): boolean => {
+  const top = modalStack[modalStack.length - 1];
+  top?.close();
+  return top !== undefined;
+};
 
 export const Modal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   title?: React.ReactNode;
+  // Accessible name for dialogs whose title is not plain text (or that have none).
+  label?: string;
   children: React.ReactNode;
   size?: 'sm' | 'md' | 'lg';
   showCloseButton?: boolean;
-}> = ({ isOpen, onClose, title, children, size = 'md', showCloseButton = true }) => {
-  // Stacked popups (settings behind the color picker) each listen for Escape;
-  // only the last one opened may react, or one keypress closes them all.
+}> = ({ isOpen, onClose, title, label, children, size = 'md', showCloseButton = true }) => {
+  // Callers pass inline arrows; the stack entry reads the latest one through a
+  // ref so a re-render never re-registers the modal (which would move it to the top).
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!isOpen) return;
-    const token = Symbol();
-    modalStack.push(token);
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape' && modalStack[modalStack.length - 1] === token) onClose(); };
+    const entry = { close: () => onCloseRef.current() };
+    modalStack.push(entry);
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === entry) entry.close();
+    };
     document.addEventListener('keydown', handler);
     return () => {
-      modalStack.splice(modalStack.indexOf(token), 1);
+      modalStack.splice(modalStack.indexOf(entry), 1);
       document.removeEventListener('keydown', handler);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
+
   if (!isOpen) return null;
   return (
     <div className="modal-overlay">
-      <div role="dialog" aria-modal="true" className={`modal-card-base shadow-2xl w-full modal-size-${size} modal-content-scrollable`}>
+      <div role="dialog" aria-modal="true" aria-label={label} className={`modal-card-base shadow-2xl w-full modal-size-${size} modal-content-scrollable`}>
         {(title || showCloseButton) && (
           <div className="modal-header">
             {title && <h2 className="text-xl font-bold">{title}</h2>}
@@ -265,7 +282,7 @@ export const ConfirmModal: React.FC<{
   confirmLabel: string;
   onConfirm: () => void;
 }> = ({ isOpen, onClose, icon, title, description, confirmLabel, onConfirm }) => (
-  <Modal isOpen={isOpen} onClose={onClose} showCloseButton={false}>
+  <Modal isOpen={isOpen} onClose={onClose} label={title} showCloseButton={false}>
     <div className="confirm-modal-content">
       {icon && <div className="confirm-modal-icon">{icon}</div>}
       <h3 className="confirm-modal-title">{title}</h3>
@@ -278,51 +295,55 @@ export const ConfirmModal: React.FC<{
   </Modal>
 );
 
-// Day-view list scroller with a touch-draggable overlay scrollbar. The thumb
-// is re-measured from the DOM on every drag move so stale geometry never
-// derails the mapping between finger position and scroll offset.
+// Day-view list scroller with a touch-draggable overlay scrollbar. Scrolling
+// moves the thumb straight in the DOM (no React render per scroll event); state
+// only changes when the thumb's size or visibility does.
+const MIN_THUMB = 40;
+
 export const ScrollArea: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
   const dragPointerRef = useRef<number | null>(null);
-  const [bar, setBar] = useState<{ size: number; offset: number } | null>(null);
+  const [thumbSize, setThumbSize] = useState(0); // 0 = nothing to scroll
   const [dragging, setDragging] = useState(false);
 
-  const measure = useCallback(() => {
+  const sync = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
     const H = el.clientHeight;
     const S = el.scrollHeight;
-    if (S <= H + 1) { setBar(null); return; }
-    const size = Math.max(40, (H / S) * H);
-    const offset = el.scrollTop > 0 ? (el.scrollTop / (S - H)) * (H - size) : 0;
-    setBar({ size, offset });
+    const size = S <= H + 1 ? 0 : Math.max(MIN_THUMB, (H / S) * H);
+    setThumbSize(size);
+    if (size && thumbRef.current) {
+      thumbRef.current.style.transform = `translateY(${(el.scrollTop / (S - H)) * (H - size)}px)`;
+    }
   }, []);
 
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
-    measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(sync);
     ro.observe(el);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
-    window.addEventListener('resize', measure);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, [measure]);
+    return () => ro.disconnect();
+  }, [sync]);
+
+  // The thumb mounts after the first measurement, so place it once it exists.
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || !thumbSize || !thumbRef.current) return;
+    const H = el.clientHeight;
+    thumbRef.current.style.transform = `translateY(${(el.scrollTop / (el.scrollHeight - H)) * (H - thumbSize)}px)`;
+  }, [thumbSize]);
 
   const followPointer = (clientY: number) => {
     const el = scrollerRef.current;
     const track = trackRef.current;
-    if (!el || !track) return;
+    if (!el || !track || !thumbSize) return;
     const H = el.clientHeight;
-    const S = el.scrollHeight;
-    const rect = track.getBoundingClientRect();
-    const thumbH = Math.max(40, (H / S) * H);
-    const t = Math.min(Math.max(clientY - rect.top - thumbH / 2, 0), H - thumbH);
-    if (S - H > 0) el.scrollTop = (t / (H - thumbH)) * (S - H);
+    const t = Math.min(Math.max(clientY - track.getBoundingClientRect().top - thumbSize / 2, 0), H - thumbSize);
+    el.scrollTop = (t / (H - thumbSize)) * (el.scrollHeight - H);
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -350,8 +371,8 @@ export const ScrollArea: React.FC<{ children: React.ReactNode; className?: strin
 
   return (
     <div className={`scroll-area ${className}`}>
-      <div ref={scrollerRef} className="scroll-area-scroller" onScroll={measure}>{children}</div>
-      {bar && (
+      <div ref={scrollerRef} className="scroll-area-scroller" onScroll={sync}>{children}</div>
+      {thumbSize > 0 && (
         <div
           ref={trackRef}
           className={`scrollbar-track${dragging ? ' scrollbar-track-dragging' : ''}`}
@@ -363,7 +384,7 @@ export const ScrollArea: React.FC<{ children: React.ReactNode; className?: strin
           onTouchMove={stopTouch}
           onTouchEnd={stopTouch}
         >
-          <div className="scrollbar-thumb" style={{ height: bar.size, transform: `translateY(${bar.offset}px)` }} />
+          <div ref={thumbRef} className="scrollbar-thumb" style={{ height: thumbSize }} />
         </div>
       )}
     </div>

@@ -8,9 +8,13 @@ b,strong{font-weight:bolder}
 small{font-size:80%}
 button,input,textarea,select{font:inherit;color:inherit;background:none;padding:0}
 button{cursor:pointer}
-/* No grey/blue flash on tap, and no double-tap-zoom delay anywhere
-   (two-finger pinch-zoom still works; touch-action intersects ancestors). */
+/* No grey/blue flash on tap, and no double-tap-zoom delay anywhere. Page zoom is
+   off (maximum-scale in index.html stops iOS zooming in on focused fields); the
+   app has its own font-size setting and pinch gestures. */
 *{-webkit-tap-highlight-color:transparent}
+/* App chrome is not selectable: a long press must not start a text selection or the callout menu. Only editable fields keep it. */
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}
 body{touch-action:manipulation}
 svg{display:block;vertical-align:middle}
 
@@ -54,17 +58,17 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .card-base{border-radius:1rem;box-shadow:var(--shadow-lg);background-color:var(--c-base-adj)}
 .modal-overlay{position:fixed;background:rgba(0,0,0,.5);inset:0;display:flex;align-items:center;justify-content:center;padding:1rem;z-index:50;overscroll-behavior:contain;touch-action:none}
 .btn-base{border-radius:.5rem;font-weight:500;transition:transform .2s,background-color .2s;outline:none;padding:.875rem 1.5rem}
-.btn-base:hover{transform:scale(1.05)}
+@media(hover:hover){.btn-base:hover{transform:scale(1.05)}}
 .btn-icon{border-radius:9999px;padding:.5rem;transition:background-color .2s,transform .2s;outline:none}
-.btn-icon:hover{background-color:var(--tint-medium);transform:scale(1.05)}
+@media(hover:hover){.btn-icon:hover{background-color:var(--tint-medium);transform:scale(1.05)}}
 .icon-button{border-radius:9999px;transition:background-color 150ms;outline:none}
-.icon-button:hover{background-color:var(--tint-medium)}
+@media(hover:hover){.icon-button:hover{background-color:var(--tint-medium)}}
 .icon-button-md{padding:.5rem}
 .icon-button-lg{padding:.75rem}
 .button-sm{padding:.75rem 1.25rem;font-size:calc(.875rem * var(--app-font-scale,1))}
 .button-primary{background-color:var(--c-accent);color:var(--c-text)}
 .button-secondary,.theme-toggle{background-color:var(--tint-subtle);color:var(--c-text)}
-.button-secondary:hover{background-color:var(--tint-strong)}
+@media(hover:hover){.button-secondary:hover{background-color:var(--tint-strong)}}
 .input-base{width:100%;padding:.75rem;border:0;border-radius:.5rem;transition:background-color .2s;outline:none;background-color:var(--tint-subtle)}
 .search-container{display:flex;align-items:center;gap:.5rem;width:100%;min-width:0;min-height:2rem;max-height:2rem}
 .search-input{flex:1;min-width:0;padding:.5rem .75rem;border:0;border-radius:.5rem;outline:none;font-size:calc(.875rem * var(--app-font-scale,1));background-color:var(--tint-subtle)}
@@ -108,25 +112,25 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .entry-content-truncated.entry-expanded{--mask-fade:0;max-height:var(--full-height,9999px);-webkit-mask-image:none;mask-image:none}
 .entry-content-truncated.needs-truncation{cursor:pointer}
 .entry-preview-centered{border-radius:1rem;cursor:pointer;transition:transform .2s,box-shadow .2s,background-color .2s;background-color:var(--c-base-adj);padding:.5rem .75rem;display:flex;flex-direction:column;justify-content:flex-start;box-shadow:var(--shadow-lg)}
-.entry-preview-centered:hover{box-shadow:var(--shadow-xl)}
+@media(hover:hover){.entry-preview-centered:hover{box-shadow:var(--shadow-xl)}}
 .calendar-weekday{text-align:center;font-size:clamp(.6rem,3cqw,calc(.75rem * var(--app-font-scale,1)));font-weight:500;padding:.125rem 0;opacity:.7}
 .calendar-day-number{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:1;line-height:1}
 .calendar-day-base{border-radius:9999px;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:transform .2s;position:relative;overflow:visible;z-index:0}
-.calendar-day-base:not(.calendar-day-selected):hover{transform:scale(1.05);z-index:10}
+@media(hover:hover){.calendar-day-base:not(.calendar-day-selected):hover{transform:scale(1.05);z-index:10}}
 .calendar-day-medium{width:100%;aspect-ratio:1/1;font-size:calc(.75rem * var(--app-font-scale,1));flex-shrink:0}
-@media(min-width:1024px){.calendar-day-medium:not(.calendar-day-selected):hover{transform:scale(1.02)}}
+@media(min-width:1024px) and (hover:hover){.calendar-day-medium:not(.calendar-day-selected):hover{transform:scale(1.02)}}
 .calendar-day-not-current-month .mood-shape>svg:first-child,.calendar-day-not-current-month>span{opacity:.15}
 .calendar-day-has-entry{font-weight:600}
 .calendar-day-selected{transform:scale(1.1);z-index:10}
 @media(min-width:1024px){.calendar-day-medium.calendar-day-selected{transform:scale(1.05)}}
 .mini-month-container{border-radius:.5rem;height:100%;display:flex;flex-direction:column;width:100%;cursor:pointer;outline:none;transition:transform .2s,filter .2s;background-color:var(--c-base-adj);padding:.5rem;box-shadow:var(--shadow-sm);container-type:inline-size;contain:layout style paint}
-.mini-month-container:hover{transform:scale(1.05);filter:brightness(1.1)}
+@media(hover:hover){.mini-month-container:hover{transform:scale(1.05);filter:brightness(1.1)}}
 .mini-month-title{font-size:calc(.75rem * var(--app-font-scale,1));font-weight:500;margin-bottom:.5rem;padding:.25rem 0;text-align:center;opacity:.8}
 .mini-month-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:clamp(.0625rem,.4cqw,.1875rem);justify-items:center;align-items:center;flex:1;overflow:visible;contain:layout style}
-.mini-month-shape{width:100%;height:auto;aspect-ratio:1/1;transform:scale(.88)}
+.mini-month-shape{width:88%;height:auto;aspect-ratio:1/1}
 .calendar-day-base>.mood-shape{position:absolute;inset:0;width:100%;height:100%}
 .mood-selector-shape{transition:transform .2s,filter .2s;position:relative;overflow:visible;padding:0;border-radius:9999px}
-.mood-selector-shape:hover{transform:scale(1.05);filter:brightness(1.1)}
+@media(hover:hover){.mood-selector-shape:hover{transform:scale(1.05);filter:brightness(1.1)}}
 .mood-selector-shape:active{transform:scale(.95)}
 .mood-selector-shape-selected{width:clamp(2.25rem,13cqw,4rem);height:clamp(2.25rem,13cqw,4rem);transform:scale(1.15);z-index:10}
 .mood-selector-shape-unselected{width:clamp(1.5rem,9cqw,3rem);height:clamp(1.5rem,9cqw,3rem)}
@@ -140,10 +144,20 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .diary-textarea{width:100%;border:0;background:transparent;outline:none;height:100%;resize:none;font-size:calc(.875rem * var(--app-font-scale,1));line-height:1.625;color:var(--c-text);caret-color:var(--c-text);overflow-y:auto;word-wrap:break-word;white-space:pre-wrap}
 .diary-textarea:empty:before{content:attr(data-placeholder);color:var(--c-text);opacity:.4;pointer-events:none}
 .diary-textarea.keep-selection::selection{background:color-mix(in srgb,var(--c-accent) 40%,transparent)}
-.diary-textarea b,.diary-textarea strong{font-weight:800}
-.diary-textarea i,.diary-textarea em{font-style:italic}
-.diary-textarea u{text-decoration:underline}
-.diary-textarea s,.diary-textarea strike,.diary-textarea del{text-decoration:line-through}
+/* Diary markup, shared by the editor and the entry cards so both render alike.
+   Mood-linked text follows the live palette; !important beats the inline
+   color stored when the text was colored. */
+.diary-textarea b,.diary-textarea strong,.entry-content b,.entry-content strong{font-weight:800}
+.diary-textarea i,.diary-textarea em,.entry-content i,.entry-content em{font-style:italic}
+.diary-textarea u,.entry-content u{text-decoration:underline}
+.diary-textarea s,.diary-textarea strike,.diary-textarea del,.entry-content s,.entry-content strike,.entry-content del{text-decoration:line-through}
+span[data-mood=grey]{color:var(--mood-grey)!important}
+span[data-mood=red]{color:var(--mood-red)!important}
+span[data-mood=orange]{color:var(--mood-orange)!important}
+span[data-mood=yellow]{color:var(--mood-yellow)!important}
+span[data-mood=green]{color:var(--mood-green)!important}
+span[data-mood=blue]{color:var(--mood-blue)!important}
+span[data-mood=purple]{color:var(--mood-purple)!important}
 .diary-textarea-container-compact:has(.diary-textarea:focus){background-color:var(--tint-focus-bg)!important}
 .diary-actions-compact{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin-top:.5rem;flex-shrink:0;padding:0 .5rem;container-type:inline-size}
 .diary-action-button{width:clamp(1.75rem,9cqw,2.5rem);height:clamp(1.75rem,9cqw,2.5rem);border-radius:9999px;display:flex;align-items:center;justify-content:center;transition:background-color .2s,transform .2s;background-color:var(--c-base);color:var(--c-text);outline:none}
@@ -154,31 +168,32 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .diary-action-active,.diary-action-active:hover{background-color:var(--c-accent);color:white}
 .mood-palette{width:100%;container-type:inline-size;box-sizing:border-box}
 .mood-palette-btn{width:clamp(1.25rem,5cqw,1.75rem);height:clamp(1.25rem,5cqw,1.75rem);border-radius:9999px;border:1px solid rgba(128,128,128,.3);flex-shrink:0;transition:transform .2s}
-.mood-palette-btn:hover{transform:scale(1.1)}
+@media(hover:hover){.mood-palette-btn:hover{transform:scale(1.1)}}
 .mood-palette-clear,.mood-palette-custom{width:clamp(1.25rem,5.5cqw,1.75rem);height:clamp(1.25rem,5.5cqw,1.75rem);border-radius:.25rem;border:1px solid rgba(128,128,128,.3);flex-shrink:0;transition:transform .2s}
-.mood-palette-clear:hover,.mood-palette-custom:hover{transform:scale(1.1)}
+@media(hover:hover){.mood-palette-clear:hover,.mood-palette-custom:hover{transform:scale(1.1)}}
 .mood-palette-clear{border-radius:9999px;display:flex;align-items:center;justify-content:center;background-color:var(--c-base)}
 .mood-palette-custom{display:inline-block;position:relative;overflow:hidden}
 .data-btn-container{container-type:inline-size}
 .data-btn{font-size:clamp(.65rem,4.5cqw,calc(.875rem * var(--app-font-scale,1)));padding:clamp(.5rem,3cqw,.75rem) clamp(.625rem,4cqw,1.25rem)}
 .data-btn svg{width:clamp(.8rem,2.5cqw,1rem);height:clamp(.8rem,2.5cqw,1rem);flex-shrink:0}
 .settings-reset-button{display:flex;align-items:center;gap:.25rem;font-size:calc(.75rem * var(--app-font-scale,1));transition:filter .2s;opacity:.7;flex-shrink:0;color:inherit;text-decoration:none}
-.settings-reset-button:hover{filter:brightness(1.1);opacity:.7}
+@media(hover:hover){.settings-reset-button:hover{filter:brightness(1.1);opacity:.7}}
 a.settings-reset-button{text-decoration:underline}
 .settings-donate-link{display:inline-flex;align-items:center;gap:.35rem;margin-left:.375rem;font-size:calc(.8rem * var(--app-font-scale,1));font-weight:600;text-decoration:none;opacity:.85;transition:opacity .2s,filter .2s}
-.settings-donate-link:hover{opacity:1;filter:brightness(1.15)}
+@media(hover:hover){.settings-donate-link:hover{opacity:1;filter:brightness(1.15)}}
 .settings-section{padding-block:.75rem;margin:0;border-top:1px solid var(--tint-border)}
 .settings-section:first-child{border-top:none;margin:0;padding-top:0;padding-bottom:.75rem}
 .color-grid-moods{display:grid;grid-template-columns:repeat(7,1fr);gap:clamp(.0625rem,.5cqw,.25rem);justify-items:center;container-type:inline-size}
 .color-button,.color-button-mood{border:2px solid var(--tint-border-strong);transition:transform .2s,filter .2s}
-.color-button:hover,.color-button-mood:hover{transform:scale(1.05);filter:brightness(1.1)}
+@media(hover:hover){.color-button:hover,.color-button-mood:hover{transform:scale(1.05);filter:brightness(1.1)}}
 .color-button{width:clamp(1.75rem,9cqw,3.5rem);height:clamp(1.75rem,9cqw,3.5rem);border-radius:.25rem}
 .color-button-mood{width:clamp(1.75rem,9cqw,3.5rem);height:clamp(1.75rem,9cqw,3.5rem);border-radius:9999px;padding:0;overflow:visible;border:none}
 .color-picker-modal-body{display:flex;flex-direction:column;gap:.75rem}
 .color-picker-container{text-align:center}
 .color-input-overlay{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .color-picker-title{font-size:calc(.75rem * var(--app-font-scale,1));opacity:.6;margin-bottom:.125rem;line-height:1}
-.color-picker-subtitle{font-size:calc(1.25rem * var(--app-font-scale,1));font-weight:600;padding:.125rem .375rem;border-radius:.5rem;display:flex;align-items:center;justify-content:center;line-height:1.5rem;min-height:2rem}
+.color-picker-subtitle{width:100%;cursor:pointer;font-size:calc(1.25rem * var(--app-font-scale,1));font-weight:600;padding:.125rem .375rem;border-radius:.5rem;display:flex;align-items:center;justify-content:center;line-height:1.5rem;min-height:2rem}
+.color-picker-subtitle:disabled{cursor:default}
 .color-picker-display{display:flex;justify-content:center;align-items:stretch;height:clamp(8rem,32vh,15rem)}
 .color-square-container{display:flex;flex-direction:row;align-items:stretch;gap:.75rem;width:100%;height:100%}
 .color-square{flex:1;height:100%;min-width:0;border-radius:.5rem;position:relative;cursor:crosshair;touch-action:none;box-shadow:var(--shadow-sm),inset 0 0 0 2px var(--tint-border-strong)}
@@ -194,7 +209,7 @@ a.settings-reset-button{text-decoration:underline}
 .color-picker-label-input{font-size:calc(1.25rem * var(--app-font-scale,1));font-weight:600;text-align:center;border:0;background:transparent;outline:none;width:100%;padding:0;margin:0;line-height:1.5rem;box-sizing:border-box}
 .color-picker-upload-row{display:flex;align-items:center;gap:.5rem;width:100%}
 .color-picker-upload-button{display:flex;align-items:center;justify-content:center;gap:.5rem;padding:.5rem;border-radius:.5rem;font-weight:500;transition:filter .2s,background-color .2s;cursor:pointer;flex:1;background-color:var(--tint-subtle)}
-.color-picker-upload-button:hover{filter:brightness(1.1);background-color:var(--tint-strong)}
+@media(hover:hover){.color-picker-upload-button:hover{filter:brightness(1.1);background-color:var(--tint-strong)}}
 .settings-slider-label{font-size:calc(.75rem * var(--app-font-scale,1));font-weight:500;display:block;line-height:1;margin-bottom:.25rem}
 .settings-moon-slider{flex:1;height:.5rem;border-radius:.5rem;appearance:none;cursor:pointer;background:linear-gradient(to right,var(--c-base-dark),var(--c-base),var(--c-base-light));outline:none}
 .settings-moon-slider::-webkit-slider-thumb{appearance:none;width:1.25rem;height:1.25rem;border-radius:9999px;background-color:rgba(255,255,255,.5);cursor:pointer;border:1px solid rgba(255,255,255,.3)}
@@ -203,7 +218,7 @@ a.settings-reset-button{text-decoration:underline}
 .settings-moon-slider::-moz-range-thumb:hover{background-color:rgba(255,255,255,.7)}
 .settings-shape-options{display:flex;align-items:center;gap:1rem;margin-top:.5rem;container-type:inline-size}
 .settings-shape-button{display:flex;align-items:center;justify-content:center;padding:.25rem;border-radius:.5rem;transition:transform .2s;cursor:pointer;background:transparent;border:none}
-.settings-shape-button:hover{transform:scale(1.1)}
+@media(hover:hover){.settings-shape-button:hover{transform:scale(1.1)}}
 .settings-shape-preview{width:clamp(1.75rem,9cqw,3.5rem);height:clamp(1.75rem,9cqw,3.5rem)}
 .theme-toggle{position:relative;width:3rem;height:1.5rem;border-radius:9999px;transition:background-color .3s;background-color:var(--tint-subtle)}
 .theme-toggle-slider{position:absolute;top:2px;left:2px;width:1.25rem;height:1.25rem;border-radius:9999px;background-color:var(--tint-subtle);box-shadow:var(--shadow-sm);transition:left .3s,background-color .3s;display:flex;align-items:center;justify-content:center}
@@ -227,15 +242,15 @@ a.settings-reset-button{text-decoration:underline}
 .modal-card-base{border-radius:1rem;box-shadow:var(--shadow-lg);background-color:var(--c-base)}
 .font-selector-wrapper{position:relative;flex:1;min-width:0}
 .font-selector-button{display:flex;align-items:center;justify-content:center;gap:.25rem;padding:.375rem .75rem;border-radius:.5rem;font-size:calc(.75rem * var(--app-font-scale,1));font-weight:500;transition:background-color .2s;cursor:pointer;width:100%;background-color:var(--tint-subtle);color:var(--c-text);border:none}
-.font-selector-button:hover{background-color:var(--tint-strong)}
+@media(hover:hover){.font-selector-button:hover{background-color:var(--tint-strong)}}
 .font-selector-open,.font-selector-open:hover{background-color:var(--tint-active)}
 .font-selector-dropdown{position:absolute;bottom:100%;left:0;right:0;margin-bottom:.5rem;background-color:var(--c-base);border:1px solid var(--tint-border-strong);border-radius:.5rem;box-shadow:var(--shadow-xl);overflow-y:auto;overscroll-behavior:contain;max-height:min(14rem,40vh);touch-action:pan-y;z-index:20}
-.font-selector-option{display:flex;align-items:center;justify-content:space-between;padding:.625rem .75rem;cursor:pointer;transition:background-color .2s;font-size:calc(.875rem * var(--app-font-scale,1));color:var(--c-text)}
-.font-selector-option:hover{background-color:var(--tint-medium)}
+.font-selector-option{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;padding:.625rem .75rem;cursor:pointer;transition:background-color .2s;font-size:calc(.875rem * var(--app-font-scale,1));color:var(--c-text)}
+@media(hover:hover){.font-selector-option:hover{background-color:var(--tint-medium)}}
 .font-selector-option-selected{color:var(--c-accent)}
 .font-size-stepper{display:flex;align-items:center;gap:.125rem;flex-shrink:0;margin-left:auto}
 .font-size-stepper-btn{display:flex;align-items:center;justify-content:center;width:1.75rem;height:1.75rem;border-radius:.375rem;transition:background-color .2s,transform .2s;cursor:pointer;background-color:var(--tint-subtle);color:var(--c-text);border:none}
-.font-size-stepper-btn:hover:not(:disabled){background-color:var(--tint-strong)}
+@media(hover:hover){.font-size-stepper-btn:hover:not(:disabled){background-color:var(--tint-strong)}}
 .font-size-stepper-btn:active:not(:disabled){transform:scale(.95)}
 .font-size-stepper-btn:disabled{opacity:.3;cursor:not-allowed}
 .font-size-stepper-value{font-size:calc(.75rem * var(--app-font-scale,1));font-weight:500;min-width:2rem;text-align:center}
@@ -290,8 +305,7 @@ a.settings-reset-button{text-decoration:underline}
 .shadow-2xl{box-shadow:0 25px 50px -12px rgb(0 0 0 / .25)}
 .opacity-70{opacity:.7}
 .transition-colors{transition-property:color,background-color,border-color,fill,stroke;transition-duration:150ms}
-.hover\:bg-black\/10:hover{background-color:rgb(0 0 0 / .1)}
-.hover\:opacity-80:hover{opacity:.8}
+@media(hover:hover){.hover\:opacity-80:hover{opacity:.8}}
 .modal-backdrop{background-color:rgb(0 0 0 / .5)}
 @media(min-width:640px){
   .sm\:w-5{width:1.25rem}
@@ -355,25 +369,26 @@ input[type='month']:focus,input[type='number']:focus{outline:none!important;box-
 .scroll-area-scroller::-webkit-scrollbar{display:none}
 .scrollbar-track{position:absolute;top:0;bottom:0;right:calc(var(--app-gap)/2);transform:translateX(50%);width:24px;z-index:20;touch-action:none;cursor:pointer}
 .scrollbar-thumb{position:absolute;top:0;left:calc(50% - 3px);width:6px;border-radius:9999px;background-color:var(--c-text);opacity:.25;pointer-events:none;transition:opacity .2s}
-.scrollbar-track:hover .scrollbar-thumb,.scrollbar-track-dragging .scrollbar-thumb{opacity:.5}
+@media(hover:hover){.scrollbar-track:hover .scrollbar-thumb,.scrollbar-track-dragging .scrollbar-thumb{opacity:.5}}
 .carousel-panel.pinch-active{transition:none}
-.carousel-panel.zoom-in-incoming,.carousel-panel.zoom-out-incoming{position:absolute;inset:0;will-change:transform,opacity;pointer-events:none}
-.carousel-panel.zoom-in-outgoing,.carousel-panel.zoom-out-outgoing{will-change:transform,opacity}
-.carousel-panel.zoom-in-incoming{animation:zoomInIncoming 420ms cubic-bezier(0.16,1,0.3,1) forwards}
+/* During a zoom the target is the real track panel, shifted over the source
+   (its natural slot is one panel away) and animated in place — no overlay copy
+   is mounted. The outgoing panel is already centered, so it only scales/fades. */
+.carousel-panel.zoom-in-incoming,.carousel-panel.zoom-out-incoming,.carousel-panel.zoom-in-outgoing,.carousel-panel.zoom-out-outgoing{will-change:transform,opacity}
+.carousel-panel.zoom-in-incoming{z-index:2;animation:zoomInIncoming 420ms cubic-bezier(0.16,1,0.3,1) forwards}
 .carousel-panel.zoom-in-outgoing{animation:zoomInOutgoing 420ms cubic-bezier(0.16,1,0.3,1) forwards}
-.carousel-panel.zoom-out-incoming{animation:zoomOutIncoming 420ms cubic-bezier(0.16,1,0.3,1) forwards}
+.carousel-panel.zoom-out-incoming{z-index:2;animation:zoomOutIncoming 420ms cubic-bezier(0.16,1,0.3,1) forwards}
 .carousel-panel.zoom-out-outgoing{animation:zoomOutOutgoing 420ms cubic-bezier(0.16,1,0.3,1) forwards}
-.carousel-panel.zoom-prewarm{position:absolute;inset:0;visibility:hidden;pointer-events:none}
 .month-view-calendar{flex-shrink:0;container-type:inline-size;padding-bottom:1.5rem}
 @media(min-width:640px){.month-view-calendar{padding-bottom:2rem}}
 @media(min-width:1024px){.month-view-calendar{padding-bottom:2.5rem}}
-@keyframes zoomInIncoming{0%{transform:scale(0.4);opacity:0}40%{opacity:0.9}100%{transform:scale(1);opacity:1}}
+@keyframes zoomInIncoming{0%{transform:var(--zoom-pos) scale(0.4);opacity:0}40%{opacity:0.9}100%{transform:var(--zoom-pos) scale(1);opacity:1}}
 @keyframes zoomInOutgoing{0%{transform:scale(var(--zoom-from,1));opacity:1}100%{transform:scale(calc(var(--zoom-from,1)*2.2));opacity:0}}
-@keyframes zoomOutIncoming{0%{transform:scale(2.2);opacity:0}40%{opacity:0.9}100%{transform:scale(1);opacity:1}}
+@keyframes zoomOutIncoming{0%{transform:var(--zoom-pos) scale(2.2);opacity:0}40%{opacity:0.9}100%{transform:var(--zoom-pos) scale(1);opacity:1}}
 @keyframes zoomOutOutgoing{0%{transform:scale(var(--zoom-from,1));opacity:1}100%{transform:scale(calc(var(--zoom-from,1)*0.4));opacity:0}}
 
 button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid color-mix(in srgb,var(--c-accent) 60%,transparent);outline-offset:2px}
-input[type='date']:focus-visible,input[type='number']:focus-visible{outline:none!important}
+input[type='number']:focus-visible{outline:none!important}
 @media(prefers-reduced-motion:reduce){*{animation-duration:0.01ms!important;animation-iteration-count:1!important;transition-duration:0.01ms!important}}
 #root{width:100%;height:100%;height:100dvh;position:fixed;inset:0;box-sizing:border-box}
 #root>div{height:100%}
@@ -398,7 +413,6 @@ input[type='date']:focus-visible,input[type='number']:focus-visible{outline:none
 .text-sm{font-size:calc(.875rem * var(--app-font-scale,1))}
 .text-lg{font-size:calc(1.125rem * var(--app-font-scale,1))}
 .text-xl{font-size:calc(1.25rem * var(--app-font-scale,1))}
-.text-2xl{font-size:calc(1.5rem * var(--app-font-scale,1))}
 @media(min-width:640px){
   .sm\:text-sm{font-size:calc(.875rem * var(--app-font-scale,1))}
   .sm\:text-lg{font-size:calc(1.125rem * var(--app-font-scale,1))}

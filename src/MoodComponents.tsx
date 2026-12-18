@@ -1,8 +1,8 @@
-import { useId, memo, KeyboardEvent } from 'react';
+import { useId, memo, type KeyboardEvent } from 'react';
 import { MOOD_COLORS } from './types';
 import type { MoodColor, MoodShapeName } from './types';
 import { getMoonPhase, isFutureDate } from './utils';
-import { useSettings } from './hooks';
+import { useStore } from './store';
 
 const MOOD_SHAPE_PATHS: Record<MoodShapeName, string> = {
   orb: 'M 100 50 A 50 50 0 0 1 50 100 A 50 50 0 0 1 0 50 A 50 50 0 0 1 50 0 A 50 50 0 0 1 100 50',
@@ -81,11 +81,13 @@ export const MoodShape = memo<{
   size?: 'sm' | 'lg';
   previewMoonPhase?: number;
 }>(({ date, mood, shape, color, className = '', selected, outline, size = 'lg', previewMoonPhase }) => {
-  const { moodShape, moonPhaseBrightness, customColors } = useSettings();
+  // Only these two settings re-render a shape; colors arrive as CSS variables.
+  const moodShape = useStore(s => s.settings.moodShape);
+  const moonPhaseBrightness = useStore(s => s.settings.moonPhaseBrightness);
   const uid = useId();
 
   const shapePath = MOOD_SHAPE_PATHS[shape ?? moodShape];
-  const moodColor = color ?? customColors.moods[mood];
+  const moodColor = color ?? `var(--mood-${mood})`;
   const moonPhase = moonPhaseBrightness !== 0 ? previewMoonPhase ?? getMoonPhase(date) : 0;
   const showMoon = moonPhase !== 0;
 
@@ -95,7 +97,7 @@ export const MoodShape = memo<{
   const scaleTransform = `scale(${scale.toFixed(4)})`;
   const shapeRing = selected ? 'var(--c-text)' : 'var(--tint-border-strong)';
 
-  const clipId = `${scale !== 1 ? 'moon-clip' : 'shape-clip'}-${uid}`;
+  const clipId = `shape-clip-${uid}`;
 
   return (
     <div className={`mood-shape ${className}`}>
@@ -107,14 +109,14 @@ export const MoodShape = memo<{
             </clipPath>
           </defs>
         )}
-        <path d={shapePath} fill={isHollow ? 'transparent' : moodColor} />
+        <path d={shapePath} style={{ fill: isHollow ? 'transparent' : moodColor }} />
         {showMoon && (
           <g clipPath={`url(#${clipId})`}>
             <MoonPhaseSVG phase={moonPhase} brightness={moonPhaseBrightness} uid={`${uid}-moon`} />
           </g>
         )}
         {isHollow && (
-          <path d={shapePath} fill="none" stroke={moodColor} strokeWidth={hollowStroke} style={SCALE_ORIGIN} transform={scaleTransform} />
+          <path d={shapePath} fill="none" strokeWidth={hollowStroke} style={{ ...SCALE_ORIGIN, stroke: moodColor }} transform={scaleTransform} />
         )}
       </svg>
       {(selected || outline) && (
@@ -132,7 +134,8 @@ export const MoodPalette = memo<{
   onColorSelect: (color: string, moodName?: string) => void;
   onColorClear: () => void;
 }>(({ activeColor, activeMood, onColorSelect, onColorClear }) => {
-  const { customColors, customLabels } = useSettings();
+  const moods = useStore(s => s.settings.customColors.moods);
+  const customLabels = useStore(s => s.settings.customLabels);
   // Keep the editor's selection: pressing a swatch must not move focus.
   const keepFocus = { onPointerDown: (e: React.PointerEvent) => e.preventDefault() };
 
@@ -145,10 +148,10 @@ export const MoodPalette = memo<{
         <button
           key={m}
           {...keepFocus}
-          onClick={() => onColorSelect(customColors.moods[m], m)}
+          onClick={() => onColorSelect(moods[m], m)}
           className="mood-palette-btn"
           style={{
-            backgroundColor: customColors.moods[m],
+            backgroundColor: moods[m],
             boxShadow: activeMood === m ? '0 0 0 2px var(--c-text)' : undefined,
           }}
           title={customLabels[m]}
@@ -167,14 +170,17 @@ export const MoodSelector = memo<{
   onMoodChange: (mood: MoodColor) => void;
   date: Date;
 }>(({ selectedMood, onMoodChange, date }) => {
-  const { customLabels } = useSettings();
+  const customLabels = useStore(s => s.settings.customLabels);
   const selectedIndex = MOOD_COLORS.indexOf(selectedMood);
 
-  // Arrow keys move the selection (roving tabindex: only the selected shape is tabbable).
-  const handleKeyNav = (e: KeyboardEvent) => {
+  // Arrow keys move the selection and focus with it (roving tabindex: only the
+  // selected shape is tabbable).
+  const handleKeyNav = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    onMoodChange(MOOD_COLORS[Math.max(0, Math.min(MOOD_COLORS.length - 1, selectedIndex + (e.key === 'ArrowLeft' ? -1 : 1)))]);
+    const next = Math.max(0, Math.min(MOOD_COLORS.length - 1, selectedIndex + (e.key === 'ArrowLeft' ? -1 : 1)));
+    onMoodChange(MOOD_COLORS[next]);
+    (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
   };
 
   return (

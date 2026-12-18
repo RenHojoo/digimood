@@ -1,15 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Type, ChevronDown, Plus, Minus, Upload, Heart, Check, Modal, Button, ConfirmModal } from './ui';
-import { DEFAULT_SETTINGS, FONT_PX, isMoodKey, type ColorKey, type MoodColor, type MoodEntry } from './types';
+import { DEFAULT_SETTINGS, FONT_PX, isMoodKey, type ColorKey, type MoodColor } from './types';
 import { detectFonts } from './fonts';
 import { ColorPicker } from './ColorPicker';
 import { ThemeSettingsSection } from './ThemeSettings';
 import { DataManagementSection } from './DataManagement';
 import { compressImage, type Notify } from './data';
 import { isHexColor, parseHexToRgb, rgbToHex } from './utils';
-import { useSettings, useUpdateSettings } from './hooks';
+import { useStore, updateSettings } from './store';
 
-const PALETTE_TITLES: Record<Exclude<ColorKey, MoodColor>, string> = {
+type PaletteTitleKey = Exclude<ColorKey, MoodColor>;
+
+const PALETTE_TITLES: Record<PaletteTitleKey, string> = {
   background: 'Background',
   base: 'Base',
   accent: 'Accent',
@@ -18,12 +20,9 @@ const PALETTE_TITLES: Record<Exclude<ColorKey, MoodColor>, string> = {
 
 export const SettingsDialog: React.FC<{
   onClose: () => void;
-  entries: MoodEntry[];
-  setEntries: (update: (prev: MoodEntry[]) => MoodEntry[]) => void;
   showMessage: Notify;
-}> = ({ onClose, entries, setEntries, showMessage }) => {
-  const settings = useSettings();
-  const updateSettings = useUpdateSettings();
+}> = ({ onClose, showMessage }) => {
+  const settings = useStore(s => s.settings);
   const [activeColorPicker, setActiveColorPicker] = useState<ColorKey | null>(null);
   const [tempColor, setTempColor] = useState('#000000');
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -124,9 +123,9 @@ export const SettingsDialog: React.FC<{
   };
 
   const activeMoodKey = activeColorPicker && isMoodKey(activeColorPicker) ? activeColorPicker : null;
-  const colorPickerTitle = activeColorPicker
-    ? activeMoodKey ? settings.customLabels[activeMoodKey] : PALETTE_TITLES[activeColorPicker as Exclude<ColorKey, MoodColor>]
-    : '';
+  const colorPickerTitle = activeMoodKey
+    ? settings.customLabels[activeMoodKey]
+    : activeColorPicker ? PALETTE_TITLES[activeColorPicker as PaletteTitleKey] : '';
 
   const handleLabelSubmit = () => {
     if (activeMoodKey && tempLabel.trim()) {
@@ -139,6 +138,7 @@ export const SettingsDialog: React.FC<{
     if (e.key === 'Enter') {
       handleLabelSubmit();
     } else if (e.key === 'Escape') {
+      e.stopPropagation(); // cancels the label edit only, not the whole color dialog
       setIsEditingLabel(false);
       if (activeMoodKey) setTempLabel(settings.customLabels[activeMoodKey]);
     }
@@ -147,7 +147,8 @@ export const SettingsDialog: React.FC<{
   const px = Math.round(FONT_PX.base * settings.fontScale);
   const setPx = (n: number) => updateSettings({ fontScale: n / FONT_PX.base });
   const activeIsMood = activeMoodKey !== null;
-  const fonts = detectFonts();
+  // Probing installed fonts is slow-ish: only do it while the picker is on screen.
+  const fonts = activeColorPicker === 'text' ? detectFonts() : [];
   const activeFont = fonts.find(f => f.name === settings.fontFamily) ?? fonts[0];
 
   return (
@@ -155,6 +156,7 @@ export const SettingsDialog: React.FC<{
       <Modal
         isOpen
         onClose={onClose}
+        label="Settings"
         size="lg"
         title={
           <a
@@ -175,11 +177,11 @@ export const SettingsDialog: React.FC<{
             onOpenColorPicker={openColorPicker}
           />
 
-          <DataManagementSection entries={entries} setEntries={setEntries} showMessage={showMessage} />
+          <DataManagementSection showMessage={showMessage} />
         </div>
       </Modal>
 
-      <Modal isOpen={!!activeColorPicker} onClose={cancelColorPicker} size="sm" showCloseButton={false}>
+      <Modal isOpen={!!activeColorPicker} onClose={cancelColorPicker} label={colorPickerTitle || 'Color'} size="sm" showCloseButton={false}>
         <div className="color-picker-modal-body">
           <div className="color-picker-container">
             <div className="color-picker-title">{activeIsMood ? 'Mood Label' : 'Palette Color'}</div>
@@ -197,13 +199,15 @@ export const SettingsDialog: React.FC<{
                 />
               </div>
             ) : (
-              <div
+              <button
+                type="button"
                 className="color-picker-subtitle"
-                onClick={() => { if (activeIsMood) setIsEditingLabel(true); }}
-                style={{ cursor: activeIsMood ? 'pointer' : 'default' }}
+                onClick={() => setIsEditingLabel(true)}
+                disabled={!activeIsMood}
+                title={activeIsMood ? 'Rename mood' : undefined}
               >
                 {colorPickerTitle}
-              </div>
+              </button>
             )}
           </div>
 
@@ -252,15 +256,16 @@ export const SettingsDialog: React.FC<{
                 {fontDropdownOpen && (
                   <div className="font-selector-dropdown">
                     {fonts.map(opt => (
-                      <div
+                      <button
                         key={opt.name}
+                        type="button"
                         onClick={() => { updateSettings({ fontFamily: opt.name }); setFontDropdownOpen(false); }}
                         className={`font-selector-option ${settings.fontFamily === opt.name ? 'font-selector-option-selected' : ''}`}
                         style={{ fontFamily: opt.css }}
                       >
                         {opt.name}
                         {settings.fontFamily === opt.name && <Check size={14} />}
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}

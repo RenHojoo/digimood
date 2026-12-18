@@ -2,6 +2,10 @@ export interface FontOption { name: string; css: string }
 
 const SYSTEM: FontOption = { name: 'System', css: 'system-ui, -apple-system, sans-serif' };
 
+// The CSS font stack for a saved font name. Needs no probing, so startup never
+// pays for font detection; detectFonts() runs only when the picker opens.
+export const fontCss = (name: string): string => (name === SYSTEM.name ? SYSTEM.css : `"${name}", system-ui, sans-serif`);
+
 // Well-known typefaces across Windows, macOS/iOS and Android. The web platform
 // cannot enumerate installed fonts, so each candidate is probed by measuring
 // text: a missing name falls back to the generic font and measures identically.
@@ -37,7 +41,7 @@ export const detectFonts = (): FontOption[] => {
   // duplicate entry.
   const kept: { option: FontOption; widths: number[] }[] = [{ option: SYSTEM, widths: measureAll(ctx, SYSTEM.css) }];
   for (const name of CANDIDATES) {
-    const option: FontOption = { name, css: `"${name}", system-ui, sans-serif` };
+    const option: FontOption = { name, css: fontCss(name) };
     const duplicate = kept.some(k => sameWidths(measureAll(ctx, `"${name}", ${k.option.css}`), k.widths));
     if (!duplicate) kept.push({ option, widths: measureAll(ctx, option.css) });
   }

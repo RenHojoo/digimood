@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
+import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, startTransition } from 'react';
 
 const SWIPE_DEADZONE = 8;
 
@@ -92,7 +92,16 @@ function useSwipeTrack(
     multiTouch: false, // a two-finger gesture must never commit as a swipe
   });
 
+  // `offset` is only the settle target of a running animation. The live finger
+  // offset never goes through React: each frame writes the track's transform
+  // directly (a custom property would restyle every descendant instead), so a
+  // drag costs no renders. The caller supplies `transformRef` (px -> transform)
+  // and applies it after every render, so React never fights the direct writes.
   const [offset, setOffset] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const transformRef = useRef<(px: number) => string>(() => '');
+  const offsetRef = useRef(0);
+  const draggingRef = useRef(false); // mirrors `dragging` so moves don't re-set state
   const [isAnimating, setIsAnimating] = useState(false);
   const [isBouncing, setIsBouncing] = useState(false);
   const [containerSize, setContainerSize] = useState(0);
@@ -172,10 +181,8 @@ function useSwipeTrack(
     }, SWIPE_ANIMATION_MS);
   };
 
-  // A drag that clears the dead zone during a running animation finishes it on
-  // the spot, so the drag continues from the view the swipe was settling on.
-  // Only drags get here: interrupting on touchstart would re-render under the
-  // finger before the click fires and swallow single taps.
+  // A touch (tap or drag) during a running animation finishes it on the spot,
+  // so the gesture starts from the settled view instead of a moving one.
   const interruptAnimation = () => {
     if (!isAnimating) return;
     clearTimeout(timeoutRef.current);
@@ -209,8 +216,25 @@ function useSwipeTrack(
     setIsAnimating(false);
   };
 
+  const setDrag = (px: number) => {
+    const track = containerRef.current?.firstElementChild as HTMLElement | null;
+    if (track) track.style.transform = transformRef.current(offsetRef.current + px);
+  };
+
+  offsetRef.current = offset;
+
+  // Runs after every render, so a re-render mid-drag keeps the finger offset.
+  useLayoutEffect(() => {
+    const track = containerRef.current?.firstElementChild as HTMLElement | null;
+    const live = g.current.dragging && g.current.lead === axisName ? g.current.offset : 0;
+    if (track) track.style.transform = transformRef.current(offset + live);
+  });
+
   const resetDrag = () => {
     Object.assign(g.current, { dragging: false, lead: null, offset: 0 });
+    cancelRaf(rafRef.current);
+    draggingRef.current = false;
+    setDragging(false);
     setOffset(0);
   };
 
@@ -234,7 +258,8 @@ function useSwipeTrack(
     const atEdge = (activeIndex <= 0 && along > 0) || (activeIndex >= itemCount - 1 && along < 0);
     s.offset = atEdge ? along * RUBBERBAND_RESISTANCE : along;
     cancelRaf(rafRef.current);
-    rafRef.current = requestAnimationFrame(() => setOffset(s.offset));
+    if (!draggingRef.current) { draggingRef.current = true; setDragging(true); }
+    rafRef.current = requestAnimationFrame(() => setDrag(s.offset));
   };
 
   const release = () => {
@@ -246,6 +271,8 @@ function useSwipeTrack(
     // No directional intent (a plain tap or jitter) settles nothing: resetting
     // the offset here would yank a running animation back to its start panel.
     if (lead === null) return;
+    draggingRef.current = false;
+    setDragging(false);
 
     const size = containerSize || measure();
     const threshold = size * SWIPE_THRESHOLD_RATIO;
@@ -272,6 +299,10 @@ function useSwipeTrack(
     }
     if (s.pinching || e.touches.length !== 1) return;
     s.multiTouch = false;
+    // Land the settling slide before the finger is down: a tap during the
+    // animation would otherwise hit a panel that is still moving and is then
+    // swapped out, so the click is lost and the user has to tap again.
+    if (isAnimating) interruptAnimation();
     begin(e.touches[0]);
   };
 
@@ -311,9 +342,22 @@ function useSwipeTrack(
   };
 
   return {
-    bind, offset, isAnimating, isBouncing, internalIndex, containerRef, containerSize,
-    gapPx: gapPx.current, remeasure, setAnimating: setIsAnimating, cancelAnimation, beginMove, endMove,
+    bind, dragging, transformRef, isAnimating, isBouncing, internalIndex, containerRef, containerSize,
+    gapPx: gapPx.current, remeasure, cancelAnimation, beginMove, endMove,
   };
+}
+
+// Panels next to the visible one are built after the first paint, in a
+// transition React can interrupt for touch input, so startup only pays for what
+// is on screen. A drag or zoom that starts earlier builds them on the spot.
+const WARM_UP_DELAY_MS = 300;
+function useWarmUp(): boolean {
+  const [warm, setWarm] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => startTransition(() => setWarm(true)), WARM_UP_DELAY_MS);
+    return () => clearTimeout(id);
+  }, []);
+  return warm;
 }
 
 // --- Carousel: horizontal year/month/day views with pinch-to-zoom ---
@@ -344,7 +388,8 @@ const PINCH_IN_THRESHOLD = 1.04;
 const PINCH_SCALE_MIN = 0.85;
 const PINCH_SCALE_MAX = 1.15;
 const PINCH_COOLDOWN_MS = 250;
-const PINCH_SETTLE_MS = 280;
+// Both cover the 420ms zoom animation plus one frame of slack.
+const PINCH_SETTLE_MS = 440;
 const ZOOM_MS = 440;
 
 const touchDistance = (t: React.TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
@@ -354,6 +399,7 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
   zoomTrigger, onZoomTriggerConsumed, onCommitStart,
 }) => {
   const swipe = useSwipeTrack('x', activeIndex, views.length, onIndexChange, el => el.offsetWidth, true, onCommitStart);
+  const warm = useWarmUp();
 
   const pinchStartDistance = useRef(0);
   const pinchCooldown = useRef(false); // swallows the trailing touchstart after a pinch
@@ -362,8 +408,14 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
   const [pinchActive, setPinchActive] = useState(false);
   const [pinchSettling, setPinchSettling] = useState(false);
   const [zoom, setZoom] = useState<Zoom | null>(null);
+  // Tile-tap zooms: index of the target panel mounted (offscreen, in its track
+  // slot) one painted frame before the animation starts, so the first animated
+  // frame doesn't pay for building the view. The pinch path already premounts
+  // its neighbours while the gesture is live.
+  const [zoomPremount, setZoomPremount] = useState<number | null>(null);
 
   const pinchRaf = useRef<number>();
+  const premountRaf = useRef<number>();
   const settleRaf = useRef<number>();
   const settleTimeout = useRef<ReturnType<typeof setTimeout>>();
   const zoomTimeout = useRef<ReturnType<typeof setTimeout>>();
@@ -377,6 +429,7 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
     clearTimeout(zoomTimeout.current);
     clearTimeout(settleTimeout.current);
     cancelRaf(pinchRaf.current);
+    cancelRaf(premountRaf.current);
     cancelRaf(settleRaf.current);
   }, []);
 
@@ -393,6 +446,7 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
   const startZoom = (direction: 'in' | 'out', origin: Point | null, onDone: () => void, startScale = 1) => {
     const target = zoomTargetOf(direction);
     const source = activeIndex;
+    if (pinchSettling) cancelSettle();
     setZoom({ direction, source, target, origin, startScale });
     swipe.beginMove(target);
     onCommitStart?.(target);
@@ -409,7 +463,15 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
     if (!zoomTrigger) return;
     if (swipe.isAnimating) swipe.cancelAnimation();
     const target = zoomTargetOf(zoomTrigger.direction);
-    startZoom(zoomTrigger.direction, zoomTrigger.origin, () => onIndexChangeRef.current(target));
+    cancelRaf(premountRaf.current);
+    setZoomPremount(target);
+    premountRaf.current = requestAnimationFrame(() => {
+      premountRaf.current = requestAnimationFrame(() => {
+        premountRaf.current = undefined;
+        setZoomPremount(null);
+        startZoom(zoomTrigger.direction, zoomTrigger.origin, () => onIndexChangeRef.current(target));
+      });
+    });
     onZoomTriggerConsumed?.();
   }, [zoomTrigger]);
 
@@ -429,6 +491,15 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
     });
     clearTimeout(settleTimeout.current);
     settleTimeout.current = setTimeout(() => setPinchSettling(false), PINCH_SETTLE_MS);
+  };
+
+  // A zoom can start while a pinch is settling: the settling scale on the
+  // source panel would fight the zoom's own transform, so cancel it.
+  const cancelSettle = () => {
+    clearTimeout(settleTimeout.current);
+    cancelRaf(settleRaf.current);
+    setPinchSettling(false);
+    setPinchScale(1);
   };
 
   const onTouchStart = (e: React.TouchEvent) => {
@@ -506,6 +577,7 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
 
   const trackIndex = swipe.internalIndex;
   const shownIndex = zoom?.source ?? trackIndex;
+  swipe.transformRef.current = px => `translateX(calc(${-shownIndex * 100}% - ${shownIndex} * var(--app-gap) + ${px}px))`;
   const pinching = pinchScale !== 1 || pinchSettling;
 
   // While a pinch is live, anchor on the tile only if it will zoom year↔month, so the commit starts from the same origin.
@@ -524,14 +596,21 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
 
   const panelClass = (i: number) =>
     zoom && i === zoom.source ? `carousel-panel zoom-${zoom.direction}-outgoing`
+    : zoom && i === zoom.target ? `carousel-panel zoom-${zoom.direction}-incoming`
     : !zoom && pinching && i === trackIndex ? 'carousel-panel pinch-active'
     : 'carousel-panel';
 
   const panelStyle = (i: number): React.CSSProperties => {
     if (zoom) {
       if (i === zoom.source) return { ...originStyle, '--zoom-from': zoom.startScale } as React.CSSProperties;
-      // Stays mounted so the end-of-zoom swap never rebuilds it, but hidden while the overlay animates.
-      return i === zoom.target ? { visibility: 'hidden' } : {};
+      // The target is the real track panel, slid over the source and carrying
+      // the whole zoom animation itself: nothing is rebuilt mid-zoom and the
+      // end of the zoom is just the track translating one panel over.
+      const shift = zoom.source - zoom.target;
+      return {
+        ...originStyle,
+        '--zoom-pos': `translateX(calc(${shift * 100}% + ${shift} * var(--app-gap)))`,
+      } as React.CSSProperties;
     }
     if (pinching && i === trackIndex) {
       return {
@@ -543,8 +622,13 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
     return {};
   };
 
-  const isMounted = (i: number) =>
-    zoom ? i === zoom.source || i === zoom.target : Math.abs(i - (pinchActive ? activeIndex : trackIndex)) <= 1;
+  const isMounted = (i: number) => {
+    if (zoom) return i === zoom.source || i === zoom.target;
+    if (i === zoomPremount) return true;
+    const center = pinchActive ? activeIndex : trackIndex;
+    const moving = warm || pinchActive || swipe.isAnimating || swipe.dragging;
+    return i === center || (moving && Math.abs(i - center) <= 1);
+  };
 
   return (
     <div
@@ -558,7 +642,6 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
     >
       <div
         className={`carousel-track ${swipe.isBouncing ? 'carousel-track-bouncing' : swipe.isAnimating ? 'carousel-track-animating' : ''}`}
-        style={{ transform: `translateX(calc(${-shownIndex * 100}% - ${shownIndex} * var(--app-gap) + ${swipe.offset}px))` }}
       >
         {views.map((view, i) => (
           <div key={view.key} className={panelClass(i)} style={panelStyle(i)}>
@@ -566,20 +649,6 @@ export const CalendarCarousel: React.FC<CalendarCarouselProps> = ({
           </div>
         ))}
       </div>
-      {/* While a pinch is live the neighbours are prebuilt, hidden, so the arriving view is ready when the zoom starts. */}
-      {(pinchActive || isZooming) && views.map((view, i) => {
-        const isTarget = zoom?.target === i;
-        if (!isTarget && !(pinchActive && Math.abs(i - activeIndex) === 1)) return null;
-        return (
-          <div
-            key={`zoom-${view.key}`}
-            className={isTarget ? `carousel-panel zoom-${zoom.direction}-incoming` : 'carousel-panel zoom-prewarm'}
-            style={originStyle}
-          >
-            {view.content}
-          </div>
-        );
-      })}
     </div>
   );
 };
@@ -610,6 +679,7 @@ export const VerticalSwipeTrack: React.FC<{
   }, [fitToContent]);
 
   const swipe = useSwipeTrack('y', CENTER, items.length, onIndexChange, getContainerSize, false, onCommitStart);
+  const warm = useWarmUp();
 
   // Keep the container as tall as the centre panel's content. The first
   // measurement can run before the grid or fonts settle and clip the bottom
@@ -632,6 +702,7 @@ export const VerticalSwipeTrack: React.FC<{
   }, [fitToContent, getContainerSize, swipe.containerSize, swipe.internalIndex]);
 
   const step = swipe.containerSize + swipe.gapPx;
+  swipe.transformRef.current = px => `translateY(${-swipe.internalIndex * step + px}px)`;
 
   return (
     <div
@@ -642,12 +713,13 @@ export const VerticalSwipeTrack: React.FC<{
       <div
         ref={trackRef}
         className={`vswipe-track ${swipe.isBouncing ? 'vswipe-track-bouncing' : swipe.isAnimating ? 'vswipe-track-animating' : ''}`}
-        style={{ transform: `translateY(${-swipe.internalIndex * step + swipe.offset}px)` }}
       >
         {items.map((item, i) => (
           <div key={item.key} className="vswipe-panel">
             <div className={`vswipe-panel-content ${contentClassName}`}>
-              {Math.abs(i - swipe.internalIndex) <= 1 ? item.render() : null}
+              {i === swipe.internalIndex || ((warm || swipe.isAnimating || swipe.dragging) && Math.abs(i - swipe.internalIndex) <= 1)
+                ? item.render()
+                : null}
             </div>
           </div>
         ))}

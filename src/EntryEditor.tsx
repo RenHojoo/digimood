@@ -2,9 +2,9 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ChevronLeft, Undo, Redo, Bold, Italic, Underline, Strikethrough, Save, Check, Palette } from './ui';
 import type { MoodEntry, MoodColor } from './types';
 import { formatDate, formatDisplayDate, rgbStringToHex } from './utils';
-import { normalizeDiary, extractHTML, sanitizeHTML, applyMoodColors, stripForeignFormatting } from './rich-text';
+import { normalizeDiary, extractHTML, sanitizeHTML, stripForeignFormatting } from './rich-text';
 import { MoodSelector, MoodPalette } from './MoodComponents';
-import { useSettings } from './hooks';
+import { useStore, getState } from './store';
 
 const HISTORY_DEBOUNCE_MS = 500;
 const MAX_HISTORY = 500;
@@ -48,17 +48,19 @@ export const EntryEditor: React.FC<{
   onClose: () => void;
   date: Date;
   entry?: MoodEntry;
-  onSave: (entry: MoodEntry) => void;
+  // Returns false when the entry could not be written to storage.
+  onSave: (entry: MoodEntry) => boolean;
   // Lets the parent (Android back button) close the editor through the same
   // save-then-close path as the on-screen button.
   closeRef: React.MutableRefObject<(() => void) | null>;
 }> = ({ onClose, date, entry, onSave, closeRef }) => {
-  const settings = useSettings();
+  const customLabels = useStore(s => s.settings.customLabels);
   const [mood, setMood] = useState<MoodColor>(entry?.mood ?? 'grey');
-  // The contentEditable is uncontrolled: it is seeded once with this HTML and
-  // afterwards only changed by the user, undo/redo and palette updates.
+  const moodRef = useRef(mood);
+  // The contentEditable is uncontrolled and is the only copy of the text: it is
+  // seeded once with this HTML and afterwards changed only by the user and
+  // undo/redo. Nothing is copied into React state while typing.
   const [initialHtml] = useState(() => normalizeDiary(entry?.diary ?? ''));
-  const [diary, setDiary] = useState(initialHtml);
   const contentEditableRef = useRef<HTMLDivElement>(null);
 
   const [showColorPicker, setShowColorPicker] = useState(false);
@@ -73,8 +75,26 @@ export const EntryEditor: React.FC<{
   const { record, step, canUndo, canRedo } = useUndoRedo({ diary: initialHtml, mood: entry?.mood ?? 'grey' });
   const formattedDate = formatDisplayDate(date);
 
+  const readState = useCallback((): EditorState => ({
+    diary: contentEditableRef.current ? extractHTML(contentEditableRef.current) : initialHtml,
+    mood: moodRef.current,
+  }), [initialHtml]);
+
+  // Undo history takes a snapshot once typing pauses.
+  const scheduleSnapshot = useCallback(() => {
+    clearTimeout(historyTimerRef.current);
+    historyTimerRef.current = setTimeout(() => record(readState()), HISTORY_DEBOUNCE_MS);
+  }, [record, readState]);
+  useEffect(() => () => clearTimeout(historyTimerRef.current), []);
+
+  const changeMood = (next: MoodColor) => {
+    moodRef.current = next;
+    setMood(next);
+    scheduleSnapshot();
+  };
+
   const { savedSelectionRef, activeFormats, tint, clearActive, syncActive, saveSelection, applyFormatting, applyColor } =
-    useRichTextEditor(contentEditableRef, setDiary);
+    useRichTextEditor(contentEditableRef, scheduleSnapshot);
 
   // While the palette is open the selection is shown as a highlight mark,
   // because the real selection is lost when focus moves to the palette.
@@ -113,8 +133,8 @@ export const EntryEditor: React.FC<{
       restored.setEndAfter(last);
       savedSelectionRef.current = restored;
     }
-    if (contentEditableRef.current) setDiary(extractHTML(contentEditableRef.current));
-  }, [savedSelectionRef]);
+    scheduleSnapshot();
+  }, [savedSelectionRef, scheduleSnapshot]);
 
   // Keep the toolbar (and palette) above the on-screen keyboard.
   useEffect(() => {
@@ -185,18 +205,12 @@ export const EntryEditor: React.FC<{
     return () => document.removeEventListener('mousedown', handler);
   }, [showColorPicker, removeFakeHighlight]);
 
-  useEffect(() => {
-    clearTimeout(historyTimerRef.current);
-    historyTimerRef.current = setTimeout(() => record({ diary, mood }), HISTORY_DEBOUNCE_MS);
-    return () => clearTimeout(historyTimerRef.current);
-  }, [diary, mood, record]);
-
   const travelHistory = (direction: 'undo' | 'redo') => {
     clearTimeout(historyTimerRef.current);
-    record({ diary, mood }); // commit edits still waiting on the debounce so undo never skips them
+    record(readState()); // commit edits still waiting on the debounce so undo never skips them
     const target = step(direction === 'undo' ? -1 : 1);
     if (!target) return;
-    setDiary(target.diary);
+    moodRef.current = target.mood;
     setMood(target.mood);
     if (contentEditableRef.current) contentEditableRef.current.innerHTML = target.diary;
   };
@@ -248,25 +262,14 @@ export const EntryEditor: React.FC<{
     applyColor(color, moodName);
   };
 
-  // When palette colors change in settings, repaint text that uses them.
-  useEffect(() => {
-    const el = contentEditableRef.current;
-    if (!el || document.activeElement === el) return;
-    const updated = applyMoodColors(extractHTML(el), settings.customColors.moods);
-    if (updated !== extractHTML(el)) {
-      el.innerHTML = updated;
-      setDiary(updated);
-    }
-  }, [settings.customColors.moods]);
-
-  const buildEntry = (): MoodEntry => ({ date: formatDate(date), mood, diary: normalizeDiary(diary) });
+  const buildEntry = (): MoodEntry => ({ date: formatDate(date), mood, diary: normalizeDiary(readState().diary) });
 
   // Saving is instant, so confirm it by briefly swapping the icon for a check.
   const [justSaved, setJustSaved] = useState(false);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(savedTimerRef.current), []);
   const handleSave = () => {
-    onSave(buildEntry());
+    if (!onSave(buildEntry())) return; // the failure has already been announced
     clearTimeout(savedTimerRef.current);
     setJustSaved(true);
     savedTimerRef.current = setTimeout(() => setJustSaved(false), 900);
@@ -318,12 +321,12 @@ export const EntryEditor: React.FC<{
         </div>
 
         <div className="diary-content-compact">
-          <div className="diary-mood-section" style={{ backgroundColor: settings.customColors.base }}>
+          <div className="diary-mood-section" style={{ backgroundColor: 'var(--c-base)' }}>
             <h3 className="diary-mood-title">How are you feeling?</h3>
             <div className="diary-mood-selector">
               <div className="w-full flex flex-col items-center gap-0.5">
-                <MoodSelector selectedMood={mood} onMoodChange={setMood} date={date} />
-                <div className="diary-mood-label mt-1">{settings.customLabels[mood]}</div>
+                <MoodSelector selectedMood={mood} onMoodChange={changeMood} date={date} />
+                <div className="diary-mood-label mt-1">{customLabels[mood]}</div>
               </div>
             </div>
           </div>
@@ -333,7 +336,7 @@ export const EntryEditor: React.FC<{
               <div
                 ref={contentEditableRef}
                 contentEditable
-                onInput={() => { if (contentEditableRef.current) setDiary(extractHTML(contentEditableRef.current)); }}
+                onInput={scheduleSnapshot}
                 onKeyDown={handleContentKeyDown}
                 onPaste={handlePaste}
                 onBlur={() => { handleBlur(); handleSave(); }}
@@ -495,7 +498,7 @@ function clearColorInRange(range: Range): void {
 
 const NO_FORMATS = { bold: false, italic: false, underline: false, strike: false };
 
-function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onContentChange: (html: string) => void) {
+function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onContentChange: () => void) {
   const savedSelectionRef = useRef<Range | null>(null);
   const [activeFormats, setActiveFormats] = useState(NO_FORMATS);
   const [tint, setTint] = useState<{ color: string; mood: string | null } | null>(null);
@@ -527,7 +530,10 @@ function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onConten
   const tintAt = (node: Node | null) => {
     for (let cur = node; cur && cur !== contentRef.current; cur = cur.parentNode) {
       if (isColoredWrapper(cur) && cur.style.color) {
-        return { color: rgbStringToHex(cur.style.color), mood: cur.dataset.mood ?? null };
+        // Mood text shows the live palette color, not the one stored when it was applied.
+        const mood = cur.dataset.mood ?? null;
+        const palette: Record<string, string> = getState().settings.customColors.moods;
+        return { color: mood && palette[mood] ? palette[mood] : rgbStringToHex(cur.style.color), mood };
       }
     }
     return null;
@@ -540,14 +546,19 @@ function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onConten
 
   const syncActive = () => {
     if (!contentRef.current?.contains(document.activeElement)) return;
-    setActiveFormats({
+    // selectionchange fires on every caret move; only re-render on a real change.
+    const next = {
       bold: document.queryCommandState('bold'),
       italic: document.queryCommandState('italic'),
       underline: document.queryCommandState('underline'),
       strike: document.queryCommandState('strikeThrough'),
-    });
+    };
+    setActiveFormats(prev => (prev.bold === next.bold && prev.italic === next.italic && prev.underline === next.underline && prev.strike === next.strike ? prev : next));
     const sel = window.getSelection();
-    if (sel?.rangeCount) setTint(tintAt(sel.anchorNode));
+    if (sel?.rangeCount) {
+      const nextTint = tintAt(sel.anchorNode);
+      setTint(prev => (prev?.color === nextTint?.color && prev?.mood === nextTint?.mood ? prev : nextTint));
+    }
   };
 
   const applyFormatting = (command: 'bold' | 'italic' | 'underline' | 'strikeThrough') => {
@@ -558,7 +569,7 @@ function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onConten
     const sel = window.getSelection();
     const collapsedBefore = !sel?.rangeCount || sel.getRangeAt(0).collapsed;
     document.execCommand(command);
-    onContentChange(extractHTML(el));
+    onContentChange();
     saveSelection();
     // At a bare caret the browser's own state lags behind the toggle.
     if (collapsedBefore) {
@@ -599,7 +610,7 @@ function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onConten
     // At a bare caret nothing is written yet; the choice is only remembered.
     setTint(color === null ? null : { color, mood: moodName || null });
     saveSelection();
-    onContentChange(extractHTML(el));
+    onContentChange();
   };
 
   useEffect(() => {

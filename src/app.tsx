@@ -5,36 +5,41 @@ import { Capacitor } from '@capacitor/core';
 import { Header } from './Header';
 import { EntryEditor } from './EntryEditor';
 import { SettingsDialog } from './SettingsDialog';
-import { VIEW_ORDER, type CalendarView, type MoodEntry, type Settings } from './types';
+import { VIEW_ORDER, type CalendarView } from './types';
 import { formatDate, parseDate } from './utils';
-import { hasContent } from './data';
 import { CalendarCarousel } from './swipe';
-import { ScrollArea } from './ui';
+import { ScrollArea, closeTopModal } from './ui';
 import { MonthView, YearView, DayView } from './calendar';
-import { usePersistentStorage, useApplyTheme, useStatusMessage, parseSettings, parseEntries, SettingsContext } from './hooks';
+import { useStore, saveEntry, loadReport, setStorageErrorHandler } from './store';
 import './styles.css';
+
+// Toast message that hides itself after 3 seconds.
+function useStatusMessage() {
+  const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout>>();
+
+  const showMessage = useCallback((message: string, type: 'success' | 'error' = 'success') => {
+    clearTimeout(timeoutRef.current);
+    setStatusMessage({ text: message, type });
+    timeoutRef.current = setTimeout(() => setStatusMessage(null), 3000);
+  }, []);
+
+  useEffect(() => () => clearTimeout(timeoutRef.current), []);
+  return { statusMessage, showMessage };
+}
 
 function App() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [yearDate, setYearDate] = useState(new Date());
   const [activeView, setActiveView] = useState<CalendarView>('month');
   const { statusMessage, showMessage } = useStatusMessage();
-  const onWriteError = useCallback(() => showMessage('Could not save: device storage is full.', 'error'), [showMessage]);
-  // Damaged rows in storage are dropped on load; the count is reported once,
-  // after mount (the load itself runs during the first render).
-  const skippedRef = useRef(0);
-  const loadEntries = useCallback((stored: unknown) => parseEntries(stored, n => { skippedRef.current = n; }), []);
-  const [entries, setEntries] = usePersistentStorage('mood-entries', loadEntries, onWriteError);
-  useEffect(() => {
-    const n = skippedRef.current;
-    if (!n) return;
-    skippedRef.current = 0;
-    showMessage(`Skipped ${n} damaged ${n === 1 ? 'entry' : 'entries'} while loading.`, 'error');
-  }, [showMessage]);
-  const [settings, setSettings] = usePersistentStorage('mood-settings', parseSettings, onWriteError);
+  const entries = useStore(s => s.entries);
+  const isLightMode = useStore(s => s.settings.isLightMode);
+  const hasBackgroundImage = useStore(s => !!s.settings.backgroundImage);
+
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   // The month grid's tapped-day selection (ring + entry preview). Owned here so
-  // both copies the zoom renders share one selection.
+  // it survives the month panel unmounting while another view is shown.
   const [monthSelectedDate, setMonthSelectedDate] = useState<Date | null>(new Date());
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,11 +50,18 @@ function App() {
   // still animating; the real date change happens at animation end.
   const [headerDateOverride, setHeaderDateOverride] = useState<Date | null>(null);
 
-  useApplyTheme(settings);
+  useEffect(() => {
+    setStorageErrorHandler(() => showMessage('Could not save: device storage is full.', 'error'));
+    return () => setStorageErrorHandler(null);
+  }, [showMessage]);
 
-  const updateSettings = useCallback((updates: Partial<Settings>) => {
-    setSettings(prev => ({ ...prev, ...updates }));
-  }, [setSettings]);
+  // Damaged rows in storage are dropped on load; the count is reported once.
+  useEffect(() => {
+    const n = loadReport.skipped;
+    if (!n) return;
+    loadReport.skipped = 0;
+    showMessage(`Skipped ${n} damaged ${n === 1 ? 'entry' : 'entries'} while loading.`, 'error');
+  }, [showMessage]);
 
   // The listener is registered once; it always calls the latest handler.
   const backHandlerRef = useRef<() => void>(() => {});
@@ -57,9 +69,7 @@ function App() {
     if (selectedDate) {
       if (editorCloseRef.current) editorCloseRef.current();
       else setSelectedDate(null);
-    } else if (isSettingsOpen) {
-      setIsSettingsOpen(false);
-    } else {
+    } else if (!closeTopModal()) {
       const idx = VIEW_ORDER.indexOf(activeView);
       if (idx < VIEW_ORDER.length - 1) setActiveView(VIEW_ORDER[idx + 1]);
       else CapacitorApp.exitApp();
@@ -72,18 +82,7 @@ function App() {
     return () => { registration.then(handle => handle.remove()); };
   }, []);
 
-  // Saving an entry with no content deletes it.
-  const handleSaveEntry = (entry: MoodEntry) => {
-    setEntries(prev => {
-      const existing = prev.find(e => e.date === entry.date);
-      if (!hasContent(entry)) return existing ? prev.filter(e => e !== existing) : prev;
-      if (existing?.mood === entry.mood && existing.diary === entry.diary) return prev;
-      return [...prev.filter(e => e !== existing), entry];
-    });
-  };
-
-  const validEntries = useMemo(() => entries.filter(hasContent), [entries]);
-  const backgroundClass = settings.backgroundImage ? '' : 'bg-dynamic-gradient';
+  const backgroundClass = hasBackgroundImage ? '' : 'bg-dynamic-gradient';
   const activeViewIndex = VIEW_ORDER.indexOf(activeView);
 
   const changeView = (view: CalendarView) => {
@@ -132,104 +131,88 @@ function App() {
       // The tile sits in a track panel that may be translated away from the carousel's origin.
       const panel = tile.closest('.carousel-panel')!;
       const panelOffset = panel.getBoundingClientRect().left - carousel.getBoundingClientRect().left;
-      setZoomOrigin({
-        x: ((rect.left - panelOffset + rect.width / 2) / window.innerWidth) * 100,
-        y: ((rect.top + rect.height / 2) / window.innerHeight) * 100,
-      });
+      const x = ((rect.left - panelOffset + rect.width / 2) / window.innerWidth) * 100;
+      const y = ((rect.top + rect.height / 2) / window.innerHeight) * 100;
+      setZoomOrigin(prev => (prev && prev.x === x && prev.y === y ? prev : { x, y }));
       return;
     }
 
     // Tile not laid out yet: estimate from the responsive grid.
     const cols = window.innerWidth >= 1280 ? 6 : window.innerWidth >= 1024 ? 4 : 3;
-    setZoomOrigin({
-      x: (((month % cols) + 0.5) / cols) * 100,
-      y: ((Math.floor(month / cols) + 0.5) / Math.ceil(12 / cols)) * 100,
-    });
+    const x = (((month % cols) + 0.5) / cols) * 100;
+    const y = ((Math.floor(month / cols) + 0.5) / Math.ceil(12 / cols)) * 100;
+    setZoomOrigin(prev => (prev && prev.x === x && prev.y === y ? prev : { x, y }));
   }, [activeView, currentDate, yearDate]);
-
-  const settingsValue = useMemo(() => ({
-    settings, updateSettings,
-  }), [settings, updateSettings]);
 
   const carouselViews = useMemo(() => [
     { key: 'day', content: (
       <ScrollArea className="h-full">
-          <DayView entries={validEntries} onEntryClick={entry => setSelectedDate(parseDate(entry.date))} searchQuery={searchQuery} />
+        <DayView entries={entries} onEntryClick={entry => setSelectedDate(parseDate(entry.date))} searchQuery={searchQuery} />
       </ScrollArea>
     )},
     { key: 'month', content: (
       <div className="h-full">
-          <MonthView currentDate={currentDate} entries={entries} selectedDate={monthSelectedDate} onSelectDate={setMonthSelectedDate} onEntryEdit={setSelectedDate} onDateChange={setCurrentDate} onCommitStart={setHeaderDateOverride} />
+        <MonthView currentDate={currentDate} entries={entries} selectedDate={monthSelectedDate} onSelectDate={setMonthSelectedDate} onEntryEdit={setSelectedDate} onDateChange={setCurrentDate} onCommitStart={setHeaderDateOverride} />
       </div>
     )},
     { key: 'year', content: (
-        <YearView currentDate={yearDate} entries={entries} onDateChange={setYearDate} onMonthZoomIn={handleMonthZoomIn} onCommitStart={setHeaderDateOverride} />
+      <YearView currentDate={yearDate} entries={entries} onDateChange={setYearDate} onMonthZoomIn={handleMonthZoomIn} onCommitStart={setHeaderDateOverride} />
     )},
-  ], [validEntries, searchQuery, currentDate, entries, yearDate, handleMonthZoomIn, monthSelectedDate]);
+  ], [searchQuery, currentDate, entries, yearDate, handleMonthZoomIn, monthSelectedDate]);
 
   return (
-    <SettingsContext.Provider value={settingsValue}>
-      <div
-        className={`h-full ${settings.isLightMode ? 'light-mode' : ''} ${backgroundClass}`}
-        style={{ overflow: 'hidden' }}
-      >
-        <div className="container mx-auto max-w-7xl app-layout">
-          <Header
-            currentDate={headerDateOverride ?? (activeView === 'year' ? yearDate : currentDate)}
-            onDateChange={d => { setHeaderDateOverride(null); (activeView === 'year' ? setYearDate : setCurrentDate)(d); }}
-            activeView={activeView}
-            onViewChange={changeView}
-            onSettingsClick={() => setIsSettingsOpen(true)}
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            isSettingsOpen={isSettingsOpen}
+    <div className={`h-full ${isLightMode ? 'light-mode' : ''} ${backgroundClass}`} style={{ overflow: 'hidden' }}>
+      <div className="container mx-auto max-w-7xl app-layout">
+        <Header
+          currentDate={headerDateOverride ?? (activeView === 'year' ? yearDate : currentDate)}
+          onDateChange={d => { setHeaderDateOverride(null); (activeView === 'year' ? setYearDate : setCurrentDate)(d); }}
+          activeView={activeView}
+          onViewChange={changeView}
+          onSettingsClick={() => setIsSettingsOpen(true)}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          isSettingsOpen={isSettingsOpen}
+        />
+        <main className="app-main">
+          <CalendarCarousel
+            views={carouselViews}
+            activeIndex={activeViewIndex}
+            onIndexChange={i => setActiveView(VIEW_ORDER[i])}
+            onCommitStart={i => changeView(VIEW_ORDER[i])}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            zoomOrigin={zoomOrigin}
+            zoomTrigger={zoomTrigger}
+            onZoomTriggerConsumed={() => setZoomTrigger(null)}
+            className="app-carousel"
           />
-          <main className="app-main">
-            <CalendarCarousel
-              views={carouselViews}
-              activeIndex={activeViewIndex}
-              onIndexChange={i => setActiveView(VIEW_ORDER[i])}
-              onCommitStart={i => changeView(VIEW_ORDER[i])}
-              onZoomIn={handleZoomIn}
-              onZoomOut={handleZoomOut}
-              zoomOrigin={zoomOrigin}
-              zoomTrigger={zoomTrigger}
-              onZoomTriggerConsumed={() => setZoomTrigger(null)}
-              className="app-carousel"
-            />
-          </main>
-          {selectedDate && (
-            <EntryEditor
-              key={formatDate(selectedDate)}
-              onClose={() => setSelectedDate(null)}
-              date={selectedDate}
-              entry={entries.find(e => e.date === formatDate(selectedDate))}
-              onSave={handleSaveEntry}
-              closeRef={editorCloseRef}
-            />
-          )}
-          {isSettingsOpen && (
-            <SettingsDialog
-              onClose={() => setIsSettingsOpen(false)}
-              entries={entries}
-              setEntries={setEntries}
-              showMessage={showMessage}
-            />
-          )}
-          {statusMessage && (
-            <div className={`status-message ${statusMessage.type === 'error' ? 'status-error' : 'status-success'}`}>
-              {statusMessage.text}
-            </div>
-          )}
-        </div>
+        </main>
+        {selectedDate && (
+          <EntryEditor
+            key={formatDate(selectedDate)}
+            onClose={() => setSelectedDate(null)}
+            date={selectedDate}
+            entry={entries.find(e => e.date === formatDate(selectedDate))}
+            onSave={saveEntry}
+            closeRef={editorCloseRef}
+          />
+        )}
+        {isSettingsOpen && <SettingsDialog onClose={() => setIsSettingsOpen(false)} showMessage={showMessage} />}
+        {statusMessage && (
+          <div className={`status-message ${statusMessage.type === 'error' ? 'status-error' : 'status-success'}`}>
+            {statusMessage.text}
+          </div>
+        )}
       </div>
-    </SettingsContext.Provider>
+    </div>
   );
 }
 
 createRoot(document.getElementById('root')!).render(<App />);
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+// The service worker is for the installed web app; the Android app already
+// ships its files locally, so a worker there is only extra work per request.
+if (import.meta.env.PROD && 'serviceWorker' in navigator && !Capacitor.isNativePlatform()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });

@@ -49,8 +49,19 @@ export const getCalendarGrid = (date: Date): Date[] => {
   return result;
 };
 
+// Month and weekday names are formatted once: Intl is slow, and these run for
+// every card, search match and calendar tile.
+let names: { months: string[]; weekdays: string[] } | undefined;
+const getNames = () => (names ??= {
+  months: Array.from({ length: 12 }, (_, m) => new Date(2000, m, 1).toLocaleDateString(undefined, { month: 'long' })),
+  // 2000-01-02 was a Sunday.
+  weekdays: Array.from({ length: 7 }, (_, d) => new Date(2000, 0, 2 + d).toLocaleDateString(undefined, { weekday: 'long' })),
+});
+
+export const getMonthName = (date: Date): string => getNames().months[date.getMonth()];
+
 export const formatDisplayDate = (date: Date): string =>
-  `${date.toLocaleDateString(undefined, { month: 'long' }).toUpperCase()} ${date.getDate()} ${date.getFullYear()}, ${date.toLocaleDateString(undefined, { weekday: 'long' }).toUpperCase()}`;
+  `${getMonthName(date).toUpperCase()} ${date.getDate()} ${date.getFullYear()}, ${getNames().weekdays[date.getDay()].toUpperCase()}`;
 
 // Moon phase as a 0..1 fraction of the synodic month (0 = new, 0.5 = full),
 // snapped to the exact quarter values within ~half a day.

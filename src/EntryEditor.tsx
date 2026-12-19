@@ -234,20 +234,41 @@ export const EntryEditor: React.FC<{
     }
   };
 
-  // Pasted content is sanitized to what the editor itself produces. Copies made
-  // inside DigiMood carry data-mood and keep their colors; anything else comes
-  // from outside, so colors are stripped while bold/italic/underline are kept.
-  const handlePaste = (e: React.ClipboardEvent) => {
-    e.preventDefault();
+  // Pasted and dropped content is sanitized to what the editor itself produces.
+  // Copies made inside DigiMood carry data-mood and keep their colors; anything
+  // else comes from outside, so colors are stripped while bold/italic/underline
+  // are kept.
+  const insertSanitized = (data: DataTransfer) => {
     contentEditableRef.current?.focus();
-    const html = e.clipboardData.getData('text/html');
+    const html = data.getData('text/html');
     if (!html) {
-      document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+      document.execCommand('insertText', false, data.getData('text/plain'));
       return;
     }
     const isInternal = /data-mood=/.test(html);
-    const clean = isInternal ? sanitizeHTML(html) : stripForeignFormatting(html);
-    document.execCommand('insertHTML', false, clean);
+    document.execCommand('insertHTML', false, isInternal ? sanitizeHTML(html) : stripForeignFormatting(html));
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    e.preventDefault();
+    insertSanitized(e.clipboardData);
+  };
+
+  // A drop would otherwise put the source's raw markup into the diary. Text
+  // dragged within the editor is already clean and keeps the native move.
+  const draggingInside = useRef(false);
+  const handleDrop = (e: React.DragEvent) => {
+    const inside = draggingInside.current;
+    draggingInside.current = false; // dragend may not fire once a move removed its source
+    if (inside) return;
+    e.preventDefault();
+    const point = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    if (point) {
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(point);
+    }
+    insertSanitized(e.dataTransfer);
   };
 
   const handleBlur = () => {
@@ -339,6 +360,9 @@ export const EntryEditor: React.FC<{
                 onInput={scheduleSnapshot}
                 onKeyDown={handleContentKeyDown}
                 onPaste={handlePaste}
+                onDragStart={() => { draggingInside.current = true; }}
+                onDragEnd={() => { draggingInside.current = false; }}
+                onDrop={handleDrop}
                 onBlur={() => { handleBlur(); handleSave(); }}
                 onFocus={syncActive}
                 className={`diary-textarea${showColorPicker ? ' keep-selection' : ''}`}

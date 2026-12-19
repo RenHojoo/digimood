@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFlingGuardRef } from './swipe';
 
 // Inline SVG icons (Lucide shapes).
 
@@ -302,7 +303,7 @@ const MIN_THUMB = 40;
 
 export const ScrollArea: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => {
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
   const dragPointerRef = useRef<number | null>(null);
   const [thumbSize, setThumbSize] = useState(0); // 0 = nothing to scroll
@@ -368,13 +369,16 @@ export const ScrollArea: React.FC<{ children: React.ReactNode; className?: strin
   };
 
   const stopTouch = (e: React.TouchEvent) => e.stopPropagation();
+  // The track drags with touch-action:none, which would swallow the next tap (see guardFling).
+  const guardTrack = useFlingGuardRef<HTMLDivElement>();
+  const setTrack = useCallback((el: HTMLDivElement | null) => { trackRef.current = el; guardTrack(el); }, [guardTrack]);
 
   return (
     <div className={`scroll-area ${className}`}>
       <div ref={scrollerRef} className="scroll-area-scroller" onScroll={sync}>{children}</div>
       {thumbSize > 0 && (
         <div
-          ref={trackRef}
+          ref={setTrack}
           className={`scrollbar-track${dragging ? ' scrollbar-track-dragging' : ''}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}

@@ -9,6 +9,49 @@ const leadingAxis = (dx: number, dy: number): Axis => (Math.abs(dx) >= Math.abs(
 const cancelRaf = (id?: number) => id !== undefined && cancelAnimationFrame(id);
 const pastDeadzone = (dx: number, dy: number) => Math.abs(dx) > SWIPE_DEADZONE || Math.abs(dy) > SWIPE_DEADZONE;
 
+// Root cause of "tap twice after every swipe". Chromium turns a flick into a
+// fling even where touch-action stops the page from scrolling, and the next
+// touch is then spent "stopping" that phantom fling: the tap is swallowed and
+// no click fires. A touchmove that is cancelled never becomes a scroll or a
+// fling, so nothing is swallowed. React registers touchmove as passive and
+// cannot cancel it, hence this native listener. A vertical drag on an element
+// that really scrolls (touch-action: pan-y) is left alone: stopping that scroll
+// with a tap is normal. Returns the cleanup.
+export function guardFling(el: HTMLElement): () => void {
+  let sx = 0, sy = 0, lead: Axis | null = null, nativeScrollY = false;
+  const onStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    sx = e.touches[0].clientX;
+    sy = e.touches[0].clientY;
+    lead = null;
+    nativeScrollY = getComputedStyle(el).touchAction.includes('pan-y');
+  };
+  const onMove = (e: TouchEvent) => {
+    if (e.touches.length !== 1 || !e.cancelable) return;
+    const dx = e.touches[0].clientX - sx;
+    const dy = e.touches[0].clientY - sy;
+    if (!pastDeadzone(dx, dy)) return;
+    lead ??= leadingAxis(dx, dy);
+    if (lead === 'vertical' && nativeScrollY) return;
+    e.preventDefault();
+  };
+  el.addEventListener('touchstart', onStart, { passive: true });
+  el.addEventListener('touchmove', onMove, { passive: false });
+  return () => {
+    el.removeEventListener('touchstart', onStart);
+    el.removeEventListener('touchmove', onMove);
+  };
+}
+
+// Callback ref for elements that mount and unmount on their own.
+export function useFlingGuardRef<T extends HTMLElement>() {
+  const cleanup = useRef<() => void>();
+  return useCallback((el: T | null) => {
+    cleanup.current?.();
+    cleanup.current = el ? guardFling(el) : undefined;
+  }, []);
+}
+
 // Card swipe for the day-view list. The direction locks the first time a move
 // clears the dead zone, so a vertical scroll that drifts sideways never turns
 // into a horizontal swipe mid-gesture.
@@ -165,27 +208,7 @@ function useSwipeTrack(
     cancelRaf(rafRef.current);
   }, []);
 
-  // A tap that lands while a slide or bounce is still moving content under
-  // the pointer resolves to a different element at release than at press; the
-  // browser then clicks their common ancestor instead of what was tapped and
-  // the tap is lost. Retarget such a click to the element under the pointer;
-  // when nothing moved, the click already matches and this does nothing.
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const onClick = (e: MouseEvent) => {
-      const hit = document.elementFromPoint(e.clientX, e.clientY);
-      const target = e.target as Node | null;
-      if (!hit || hit === target || (target !== null && hit.contains(target))) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const button = hit.closest('button, a, [role=button]');
-      if (button) (button as HTMLButtonElement).click();
-      else hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-    };
-    el.addEventListener('click', onClick, true);
-    return () => el.removeEventListener('click', onClick, true);
-  }, []);
+  useEffect(() => (containerRef.current ? guardFling(containerRef.current) : undefined), []);
 
   const animateTo = (targetOffset: number, index: number) => {
     clearTimeout(timeoutRef.current);

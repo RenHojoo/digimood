@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useEffect, useReducer } from 'react';
 import { isHexColor, parseHexToRgb, rgbToHex } from './utils';
+import { guardFling } from './swipe';
 
 function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
   const c = v * s;
@@ -121,6 +122,12 @@ export const ColorPicker: React.FC<{
       if (rafRef.current !== undefined) cancelAnimationFrame(rafRef.current);
     };
   }, [updateFromSquare, updateFromSlider, flushChange]);
+
+  // Both controls drag with touch-action:none, which would swallow the next tap (see guardFling).
+  useEffect(() => {
+    const cleanups = [squareRef.current, sliderRef.current].flatMap(el => (el ? [guardFling(el)] : []));
+    return () => cleanups.forEach(fn => fn());
+  }, []);
 
   const fullColor = hsvToHex(h, 1, 1);
 

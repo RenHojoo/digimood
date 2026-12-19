@@ -432,3 +432,4 @@ input[type='number']:focus-visible{outline:none!important}
   .xl\:text-3xl{font-size:calc(1.875rem * var(--app-font-scale,1))}
   .xl\:text-4xl{font-size:calc(2.25rem * var(--app-font-scale,1))}
 }
+

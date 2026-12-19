@@ -50,6 +50,29 @@ function App() {
   // still animating; the real date change happens at animation end.
   const [headerDateOverride, setHeaderDateOverride] = useState<Date | null>(null);
 
+  // "Today" is read while rendering, so an app left open (or resumed from the
+  // background) past midnight kept showing yesterday as today. When the page
+  // becomes visible on a new day, re-render the calendar and, if the user was
+  // on yesterday's month/day, follow to the new today.
+  const [todayKey, setTodayKey] = useState(() => formatDate(new Date()));
+  const todayKeyRef = useRef(todayKey);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = new Date();
+      const key = formatDate(now);
+      const previous = todayKeyRef.current;
+      if (key === previous) return;
+      todayKeyRef.current = key;
+      const was = parseDate(previous);
+      setTodayKey(key);
+      setCurrentDate(d => (d.getFullYear() === was.getFullYear() && d.getMonth() === was.getMonth() ? now : d));
+      setMonthSelectedDate(d => (d && formatDate(d) === previous ? now : d));
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
   useEffect(() => {
     setStorageErrorHandler(() => showMessage('Could not save: device storage is full.', 'error'));
     return () => setStorageErrorHandler(null);
@@ -168,7 +191,8 @@ function App() {
     { key: 'year', content: (
       <YearView currentDate={yearDate} entries={entries} onDateChange={setYearDate} onMonthZoomIn={handleMonthZoomIn} onCommitStart={setHeaderDateOverride} />
     )},
-  ], [searchQuery, currentDate, entries, yearDate, handleMonthZoomIn, monthSelectedDate]);
+  // todayKey: the views read today's date while rendering, so a new day rebuilds them.
+  ], [searchQuery, currentDate, entries, yearDate, handleMonthZoomIn, monthSelectedDate, todayKey]);
 
   return (
     <div className={`h-full ${isLightMode ? 'light-mode' : ''} ${backgroundClass}`} style={{ overflow: 'hidden' }}>

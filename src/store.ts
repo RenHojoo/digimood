@@ -15,6 +15,8 @@ const SETTINGS_KEY = 'mood-settings';
 // The background image is a large data URL; it lives under its own key so
 // ordinary settings changes never rewrite it.
 const BACKGROUND_KEY = 'mood-background-image';
+// Untouched copy of an entries blob that was not valid JSON (see below).
+const RECOVERY_KEY = 'mood-entries-unreadable';
 const SETTINGS_WRITE_DELAY_MS = 250;
 
 // --- Parsing (storage is untrusted: every field is validated) ---
@@ -56,38 +58,50 @@ const parseSettings = (raw: unknown): Settings => {
 
 // Rows that are not a valid entry are counted as damaged. A grey mood with no
 // text is a deliberately empty day ("delete me") and is dropped silently.
-const parseEntries = (stored: unknown): { entries: MoodEntry[]; skipped: number } => {
+const parseEntries = (stored: unknown): { entries: MoodEntry[]; skipped: number; unreadable: unknown[] } => {
   const entries: MoodEntry[] = [];
+  const unreadable: unknown[] = [];
   let skipped = 0;
-  if (!Array.isArray(stored)) return { entries, skipped };
+  if (!Array.isArray(stored)) return { entries, skipped, unreadable };
   for (const row of stored) {
     const { date, mood, diary } = (isObject(row) ? row : {}) as Record<string, unknown>;
     const moodColor = MOOD_COLORS.find(c => c === mood);
     if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && typeof diary === 'string' && moodColor) {
       const entry = { date, mood: moodColor, diary };
       if (hasContent(entry)) entries.push(entry);
-    } else skipped++;
+    } else { skipped++; unreadable.push(row); }
   }
-  return { entries, skipped };
+  return { entries, skipped, unreadable };
 };
 
 // An entry is worth keeping only if something was filled in: a chosen mood or
 // any diary text.
 export const hasContent = (e: MoodEntry): boolean => e.mood !== 'grey' || e.diary.trim().length > 0;
 
-const readJson = (key: string): unknown => {
-  try {
-    const item = localStorage.getItem(key);
-    return item === null ? undefined : JSON.parse(item);
-  } catch {
-    return undefined;
-  }
+const readRaw = (key: string): string | null => {
+  try { return localStorage.getItem(key); } catch { return null; }
+};
+
+const parseJson = (raw: string | null): { value: unknown; ok: boolean } => {
+  if (raw === null) return { value: undefined, ok: true };
+  try { return { value: JSON.parse(raw), ok: true }; } catch { return { value: undefined, ok: false }; }
 };
 
 // --- State ---
 
-const loadedEntries = parseEntries(readJson(ENTRIES_KEY));
-const rawSettings = readJson(SETTINGS_KEY);
+const rawEntries = readRaw(ENTRIES_KEY);
+const parsedEntries = parseJson(rawEntries);
+const loadedEntries = parseEntries(parsedEntries.value);
+const rawSettings = parseJson(readRaw(SETTINGS_KEY)).value;
+
+// Rows the app cannot read stay in storage exactly as they were: every save
+// writes them back after the entries (see updateEntries). Only a blob that is
+// not even valid JSON cannot be merged that way, so its untouched original is
+// kept aside before any save can replace it (the first such copy is kept).
+const unreadableRows = loadedEntries.unreadable;
+if (rawEntries !== null && !parsedEntries.ok && readRaw(RECOVERY_KEY) === null) {
+  try { localStorage.setItem(RECOVERY_KEY, rawEntries); } catch { /* storage is full: nothing more can be done */ }
+}
 const storedBackground = (() => {
   try {
     const item = localStorage.getItem(BACKGROUND_KEY);
@@ -167,7 +181,7 @@ export const updateEntries = (update: (prev: MoodEntry[]) => MoodEntry[]): boole
   const next = update(state.entries);
   if (next === state.entries) return true;
   state = { ...state, entries: next };
-  const saved = write(ENTRIES_KEY, JSON.stringify(next));
+  const saved = write(ENTRIES_KEY, JSON.stringify([...next, ...unreadableRows]));
   emit();
   return saved;
 };

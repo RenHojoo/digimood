@@ -69,7 +69,8 @@ const RING_STROKE = 4;
 
 // A mood-colored shape for one date: hollow for future days, overlaid with the
 // day's moon phase when enabled. `shape` and `color` override the settings
-// (used by the theme previews).
+// (used by the theme previews). A day that has an entry but no mood is drawn a
+// little brighter than an empty one, so the two can be told apart.
 export const MoodShape = memo<{
   date: Date;
   mood: MoodColor;
@@ -80,7 +81,8 @@ export const MoodShape = memo<{
   outline?: boolean;
   size?: 'sm' | 'lg';
   previewMoonPhase?: number;
-}>(({ date, mood, shape, color, className = '', selected, outline, size = 'lg', previewMoonPhase }) => {
+  hasEntry?: boolean;
+}>(({ date, mood, shape, color, className = '', selected, outline, size = 'lg', previewMoonPhase, hasEntry }) => {
   // Only these two settings re-render a shape; colors arrive as CSS variables.
   const moodShape = useStore(s => s.settings.moodShape);
   const moonPhaseBrightness = useStore(s => s.settings.moonPhaseBrightness);
@@ -100,7 +102,7 @@ export const MoodShape = memo<{
   const clipId = `shape-clip-${uid}`;
 
   return (
-    <div className={`mood-shape ${className}`}>
+    <div className={`mood-shape${hasEntry && mood === 'grey' ? ' mood-shape-unrated-entry' : ''} ${className}`}>
       <svg viewBox="0 0 100 100" width="100%" height="100%" style={{ display: 'block', ...OVERLAY_SVG }}>
         {showMoon && (
           <defs>

@@ -271,11 +271,11 @@ export const EntryEditor: React.FC<{
     insertSanitized(e.dataTransfer);
   };
 
-  const handleBlur = () => {
-    setTimeout(() => {
-      if (colorPickerRef.current?.contains(document.activeElement)) return;
-      clearActive();
-    }, 0);
+  // relatedTarget is where focus is going, known synchronously, so there is no
+  // need to wait a tick for document.activeElement to settle.
+  const handleBlur = (e: React.FocusEvent) => {
+    if (colorPickerRef.current?.contains(e.relatedTarget as Node | null)) return;
+    clearActive();
   };
 
   const chooseColor = (color: string | null, moodName?: string) => {
@@ -363,7 +363,7 @@ export const EntryEditor: React.FC<{
                 onDragStart={() => { draggingInside.current = true; }}
                 onDragEnd={() => { draggingInside.current = false; }}
                 onDrop={handleDrop}
-                onBlur={() => { handleBlur(); handleSave(); }}
+                onBlur={e => { handleBlur(e); handleSave(); }}
                 onFocus={syncActive}
                 className={`diary-textarea${showColorPicker ? ' keep-selection' : ''}`}
                 aria-label="Diary entry"
@@ -526,7 +526,10 @@ function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onConten
   const savedSelectionRef = useRef<Range | null>(null);
   const [activeFormats, setActiveFormats] = useState(NO_FORMATS);
   const [tint, setTint] = useState<{ color: string; mood: string | null } | null>(null);
-  const suppressSelChangeRef = useRef(false);
+  // The caret position at which a bare-caret format toggle was just applied.
+  // Until the caret moves, the browser's own format state lags the toggle, so
+  // selectionchange must not overwrite the toggled state with it.
+  const toggledCaretRef = useRef<{ node: Node; offset: number } | null>(null);
 
   const saveSelection = () => {
     const sel = window.getSelection();
@@ -589,7 +592,6 @@ function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onConten
     const el = contentRef.current;
     if (!el) return;
     restoreSelection();
-    suppressSelChangeRef.current = true;
     const sel = window.getSelection();
     const collapsedBefore = !sel?.rangeCount || sel.getRangeAt(0).collapsed;
     document.execCommand(command);
@@ -599,8 +601,9 @@ function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onConten
     if (collapsedBefore) {
       const fmt = command === 'strikeThrough' ? 'strike' : command;
       setActiveFormats(prev => ({ ...prev, [fmt]: !prev[fmt] }));
+      const caret = window.getSelection();
+      toggledCaretRef.current = caret?.anchorNode ? { node: caret.anchorNode, offset: caret.anchorOffset } : null;
     } else syncActive();
-    setTimeout(() => { suppressSelChangeRef.current = false; }, 50);
   };
 
   // Colors are applied as plain spans: execCommand foreColor emits <font>
@@ -639,8 +642,12 @@ function useRichTextEditor(contentRef: React.RefObject<HTMLDivElement>, onConten
 
   useEffect(() => {
     const onSelectionChange = () => {
-      if (suppressSelChangeRef.current || !contentRef.current?.contains(document.activeElement)) return;
+      if (!contentRef.current?.contains(document.activeElement)) return;
       saveSelection();
+      const toggled = toggledCaretRef.current;
+      const sel = window.getSelection();
+      if (toggled && sel?.anchorNode === toggled.node && sel.anchorOffset === toggled.offset) return;
+      toggledCaretRef.current = null;
       syncActive();
     };
     document.addEventListener('selectionchange', onSelectionChange);

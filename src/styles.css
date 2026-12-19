@@ -103,6 +103,7 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 .view-mode-button-inactive svg{color:var(--c-text)}
 .mood-shape{position:relative;overflow:visible;flex-shrink:0;width:100%;height:100%}
 .mood-shape>svg{display:block}
+.mood-shape-unrated-entry>svg{filter:brightness(1.3)}
 .entry-header{display:flex;align-items:center;justify-content:space-between;line-height:1;container-type:inline-size}
 .entry-mood-shape{width:clamp(1rem,5cqw,1.5rem);height:clamp(1rem,5cqw,1.5rem);flex-shrink:0}
 .entry-date{font-size:calc(.875rem * var(--app-font-scale,1));font-weight:600;line-height:1}
@@ -147,6 +148,8 @@ input::placeholder,textarea::placeholder{color:var(--c-text);opacity:.4}
 /* Diary markup, shared by the editor and the entry cards so both render alike.
    Mood-linked text follows the live palette; !important beats the inline
    color stored when the text was colored. */
+/* Diary text has one size and family; formatting is only bold, italic, underline, strike and color (see rich-text.tsx). The browser's editing commands can leave inline font-size, <font>, <small> or <sub> markup behind when lines are merged or deleted, which would show smaller text until the entry is reopened and sanitized. */
+.diary-textarea *{font-size:inherit!important;font-family:inherit!important;line-height:inherit!important;vertical-align:baseline!important}
 .diary-textarea b,.diary-textarea strong,.entry-content b,.entry-content strong{font-weight:800}
 .diary-textarea i,.diary-textarea em,.entry-content i,.entry-content em{font-style:italic}
 .diary-textarea u,.entry-content u{text-decoration:underline}

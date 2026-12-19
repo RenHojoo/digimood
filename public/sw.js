@@ -1,4 +1,6 @@
-const CACHE = "digimood-v15";
+// The build id below is replaced at build time (vite.config.ts) with a hash of
+// the build output, so every new build gets its own cache and old ones are purged.
+const CACHE = "digimood-__BUILD_ID__";
 const SHELL = ["./", "./icon.png", "./manifest.json"];
 
 // Precache the shell plus the hashed JS/CSS that index.html references, so the

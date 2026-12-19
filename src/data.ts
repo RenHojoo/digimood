@@ -19,25 +19,36 @@ export const indexEntriesByDate = (entries: MoodEntry[]): Map<string, MoodEntry>
 // The folded diary and date text each entry is matched against. Built once per
 // entry (entries are immutable, so edits produce a fresh object and a fresh
 // index); every later keystroke is plain string search.
-const searchIndex = new WeakMap<MoodEntry, { diary: string; date: string }>();
+const searchIndex = new WeakMap<MoodEntry, { diary: string; flatDiary: string; date: string }>();
 const indexOf = (e: MoodEntry) => {
   let hit = searchIndex.get(e);
   if (!hit) {
-    hit = { diary: fold(diaryPlainText(e.diary)), date: fold(formatDisplayDate(parseDate(e.date))) };
+    const diary = fold(diaryPlainText(e.diary));
+    // Line breaks count as the space a typed phrase has between its words.
+    hit = { diary, flatDiary: diary.replace(/\s+/g, ' '), date: fold(formatDisplayDate(parseDate(e.date))) };
     searchIndex.set(e, hit);
   }
   return hit;
 };
 
+// Entries matching every search word, with those that contain the whole query
+// as typed (words together, in order) ahead of those that only have the words
+// somewhere. Each group keeps the order the entries came in.
 export const filterEntriesBySearch = (entries: MoodEntry[], query: string, labels: Record<MoodColor, string>): MoodEntry[] => {
   if (!query.trim()) return entries;
   const terms = searchTerms(query);
+  const phrase = terms.join(' ');
   const foldedLabels = Object.fromEntries(Object.entries(labels).map(([mood, label]) => [mood, fold(label)]));
-  return entries.filter(e => {
-    const { diary, date } = indexOf(e);
+  const phraseMatches: MoodEntry[] = [];
+  const wordMatches: MoodEntry[] = [];
+  for (const e of entries) {
+    const { diary, flatDiary, date } = indexOf(e);
     const label = foldedLabels[e.mood];
-    return terms.every(t => diary.includes(t) || date.includes(t) || label.includes(t));
-  });
+    if (!terms.every(t => diary.includes(t) || date.includes(t) || label.includes(t))) continue;
+    const whole = terms.length > 1 && (flatDiary.includes(phrase) || date.includes(phrase) || label.includes(phrase));
+    (whole ? phraseMatches : wordMatches).push(e);
+  }
+  return phraseMatches.length ? [...phraseMatches, ...wordMatches] : wordMatches;
 };
 
 // Imported entries replace existing ones with the same date; later duplicates

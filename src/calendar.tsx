@@ -41,7 +41,7 @@ const CalendarDay = memo<{
       aria-label={`${date.toDateString()}, ${hasEntry ? 'Has entry' : 'No entry'}`}
       type="button"
     >
-      <MoodShape date={date} mood={mood} selected={isSelected} />
+      <MoodShape date={date} mood={mood} selected={isSelected} hasEntry={hasEntry} />
       <span className="calendar-day-number">{date.getDate()}</span>
     </button>
   );
@@ -186,7 +186,7 @@ const EntryPreview = memo<{
               type="button"
               style={labelMatch ? { backgroundColor: 'var(--c-accent)' } : undefined}
             >
-              <MoodShape date={date} mood={entry?.mood || 'grey'} className="entry-mood-shape" />
+              <MoodShape date={date} mood={entry?.mood || 'grey'} hasEntry={!!entry} className="entry-mood-shape" />
             </button>
           </div>
         </div>
@@ -205,7 +205,7 @@ const MiniMonth = memo<{
 }>(({ monthDate, entriesMap, onMonthClick }) => {
   const days = useMemo(() => getCalendarGrid(monthDate).map((date, i) =>
     isCurrentMonth(date, monthDate)
-      ? <MoodShape key={i} date={date} mood={entriesMap.get(formatDate(date))?.mood || 'grey'} size="sm" className="mini-month-shape" />
+      ? <MoodShape key={i} date={date} mood={entriesMap.get(formatDate(date))?.mood || 'grey'} hasEntry={entriesMap.has(formatDate(date))} size="sm" className="mini-month-shape" />
       : <div key={i} className="mini-month-shape" />,
   ), [monthDate, entriesMap]);
 
@@ -228,7 +228,15 @@ const MiniMonth = memo<{
 
 // The list renders a page at a time and appends the next one as the end comes
 // into view, so a journal of thousands of entries costs the same as a short one.
+// A spacer after the rendered entries stands in for the ones not rendered yet,
+// sized from the average height of those on screen. That keeps the scroll
+// area, and so the scrollbar, the size of the whole journal instead of
+// growing a page at a time.
 const PAGE_SIZE = 30;
+// Dragging the scrollbar far down asks for many pages at once; they are added
+// in steps so the interface stays responsive while the list catches up.
+const MAX_PAGES_PER_STEP = 4;
+const LOAD_AHEAD_PX = 1200;
 
 export const DayView = memo<{
   entries: MoodEntry[];
@@ -242,33 +250,72 @@ export const DayView = memo<{
   const [paging, setPaging] = useState({ query, count: PAGE_SIZE });
   const count = paging.query === query ? paging.count : PAGE_SIZE;
 
+  const newestFirst = useMemo(() => sortEntriesByDate(entries, false), [entries]);
   const sortedEntries = useMemo(
-    () => sortEntriesByDate(filterEntriesBySearch(entries, query, customLabels), false),
-    [entries, query, customLabels],
+    () => filterEntriesBySearch(newestFirst, query, customLabels),
+    [newestFirst, query, customLabels],
   );
 
   const toggleExpanded = useCallback((key: string) => setExpandedKey(k => (k === key ? null : key)), []);
 
-  const sentinelRef = useRef<HTMLDivElement>(null);
-  const hasMore = count < sortedEntries.length;
+  const total = sortedEntries.length;
+  const shown = Math.min(count, total);
+  const remaining = total - shown;
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const spacerRef = useRef<HTMLDivElement>(null);
+  const averageRef = useRef(0); // px per entry, gap included
+  const [spacerHeight, setSpacerHeight] = useState(1);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const spacer = spacerRef.current;
+    const first = list?.firstElementChild;
+    if (!list || !spacer || !(first instanceof HTMLElement) || first === spacer) return;
+    const measure = () => {
+      const average = (spacer.offsetTop - first.offsetTop) / shown;
+      averageRef.current = average;
+      // The spacer already carries one gap above it.
+      const gap = parseFloat(getComputedStyle(spacer).marginTop) || 0;
+      setSpacerHeight(Math.max(1, Math.round(remaining * average - gap)));
+    };
+    measure();
+    // Expanding an entry or changing the font size changes the average.
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [shown, remaining, query]);
+
+  const hasMore = remaining > 0;
   useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (!sentinel) return;
+    const spacer = spacerRef.current;
+    if (!spacer) return;
+    const scroller = spacer.closest('.scroll-area-scroller');
     const observer = new IntersectionObserver(
-      ([hit]) => { if (hit.isIntersecting) setPaging({ query, count: count + PAGE_SIZE }); },
-      { root: sentinel.closest('.scroll-area-scroller'), rootMargin: '1200px 0px' },
+      ([hit]) => {
+        if (!hit.isIntersecting) return;
+        let target = count + PAGE_SIZE;
+        const first = listRef.current?.firstElementChild;
+        if (scroller && first && averageRef.current > 0) {
+          // Enough entries to fill the view, plus the look-ahead, from wherever it is.
+          const reach = scroller.getBoundingClientRect().bottom + LOAD_AHEAD_PX - first.getBoundingClientRect().top;
+          target = Math.min(Math.max(target, Math.ceil(reach / averageRef.current)), count + MAX_PAGES_PER_STEP * PAGE_SIZE);
+        }
+        setPaging({ query, count: target });
+      },
+      { root: scroller, rootMargin: `${LOAD_AHEAD_PX}px 0px` },
     );
-    observer.observe(sentinel);
+    observer.observe(spacer);
     return () => observer.disconnect();
   }, [hasMore, count, query]);
 
-  if (sortedEntries.length === 0) {
+  if (total === 0) {
     return <EmptyState searching={query.trim().length > 0} />;
   }
 
   return (
-    <div className="app-gap-list" role="group" aria-label="Mood entries">
-      {sortedEntries.slice(0, count).map(entry => (
+    <div ref={listRef} className="app-gap-list" role="group" aria-label="Mood entries">
+      {sortedEntries.slice(0, shown).map(entry => (
         <EntryPreview
           key={entry.date}
           date={parseDate(entry.date)}
@@ -279,7 +326,7 @@ export const DayView = memo<{
           onToggleExpand={toggleExpanded}
         />
       ))}
-      {hasMore && <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />}
+      {hasMore && <div ref={spacerRef} aria-hidden="true" style={{ height: spacerHeight }} />}
     </div>
   );
 });
